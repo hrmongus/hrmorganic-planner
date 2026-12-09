@@ -70,7 +70,7 @@ Time: send `scheduled_date` in **UTC with `Z`** and **never** send `timezone`. U
 - Next.js App Router on Vercel **Pro**; Supabase **Pro** (DB, Auth, Storage); Tailwind; Recharts.
 - **`lib/uploadpost.ts`** — the only file that talks to the provider: `schedule`, `publishNow`, `reschedule`, `updateText`, `cancel`, `status`, `retry`, `postViews`.
 - `lib/actions/*` — shared by UI server actions and MCP tools; set `created_by` / `scheduled_by`.
-- Auth: **email + password** (Supabase Auth). Two accounts created once in the dashboard; public signups **off**. A `profiles` row grants access (RLS via `is_allowed()`). No magic link, no allowlist UI. Owner (`OWNER_EMAIL`) can revoke anyone's API key.
+- Auth: **email + password** (Supabase Auth). Two accounts created once in the dashboard; public signups **off**. A `profiles` row grants access (RLS via `is_allowed()`). No magic link, no allowlist UI.
 - MCP auth: `Authorization: Bearer <key>`; keys in env `MCP_KEYS` as `key:email` pairs.
 
 ### Uploads
@@ -104,5 +104,5 @@ NEXT_PUBLIC_SITE_URL=
 ```
 
 ## 5. Build order
-DB/RLS → auth → uploads → Upload-Post client + schedule → calendar → sync + webhook → dashboard → MCP → README.
+DB/RLS → auth → uploads → Upload-Post client + schedule → calendar → sync → dashboard → MCP → README.
 First live test, only after your go: one TikTok `SELF_ONLY` + YouTube `private` post scheduled a week out, then edit, reschedule, cancel. Nothing public.
