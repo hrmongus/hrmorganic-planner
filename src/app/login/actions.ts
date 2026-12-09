@@ -3,7 +3,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { resolveAppUser } from "@/lib/auth/user";
-import { logActivity } from "@/lib/activity";
 
 export type LoginState = { error: string } | null;
 
@@ -19,7 +18,6 @@ export async function signIn(_prev: LoginState, formData: FormData): Promise<Log
     await supabase.auth.signOut();
     return { error: "This account has no access." };
   }
-  await logActivity({ userId: user.profileId, source: "web", action: "auth.login" });
   redirect("/");
 }
 

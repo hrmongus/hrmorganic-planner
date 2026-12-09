@@ -1,30 +1,41 @@
 import "server-only";
-import { createHash, randomBytes } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-export function generateApiKey() {
-  const key = `hrm_${randomBytes(32).toString("base64url")}`;
-  return { key, hash: hashApiKey(key), prefix: key.slice(0, 8) };
+/**
+ * MCP auth. Keys live in the env var MCP_KEYS as comma-separated "key:email" pairs, e.g.
+ *   MCP_KEYS=hrm_abc...:you@example.com,hrm_def...:victoria@example.com
+ * Generate a key with:  openssl rand -base64 32 | tr -d '=+/' | sed 's/^/hrm_/'
+ * Revoke = remove it from the env var and redeploy.
+ */
+function parseKeys(): { key: string; email: string }[] {
+  return (process.env.MCP_KEYS ?? "")
+    .split(",")
+    .map((pair) => pair.trim())
+    .filter(Boolean)
+    .map((pair) => {
+      const i = pair.lastIndexOf(":");
+      return { key: pair.slice(0, i), email: pair.slice(i + 1).toLowerCase() };
+    })
+    .filter((k) => k.key.length >= 24 && k.email.includes("@"));
 }
 
-export function hashApiKey(key: string) {
-  return createHash("sha256").update(key).digest("hex");
+function safeEqual(a: string, b: string) {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 
-/** Resolve `Authorization: Bearer <key>` to an allowlisted profile, or null. */
+/** Resolve `Authorization: Bearer <key>` to a profile, or null. */
 export async function verifyApiKey(authHeader: string | null) {
-  const m = authHeader?.match(/^Bearer\s+(hrm_[A-Za-z0-9_-]{20,})$/);
-  if (!m) return null;
-  const admin = createAdminClient();
-  const { data } = await admin
-    .from("api_keys")
-    .select("id, user_id, revoked_at, profiles!inner(id, email, name)")
-    .eq("key_hash", hashApiKey(m[1]))
+  const token = authHeader?.match(/^Bearer\s+(\S+)$/)?.[1];
+  if (!token) return null;
+  const match = parseKeys().find((k) => safeEqual(k.key, token));
+  if (!match) return null;
+  const { data } = await createAdminClient()
+    .from("profiles")
+    .select("id, email, name")
+    .ilike("email", match.email)
     .maybeSingle();
-  if (!data || data.revoked_at) return null;
-  // Profile removed from allowlist → cascade deletes keys, but double-check anyway.
-  const profile = Array.isArray(data.profiles) ? data.profiles[0] : data.profiles;
-  if (!profile) return null;
-  await admin.from("api_keys").update({ last_used_at: new Date().toISOString() }).eq("id", data.id);
-  return { profileId: profile.id as string, email: profile.email as string, name: profile.name as string };
+  return data ? { profileId: data.id as string, email: data.email as string, name: data.name as string } : null;
 }

@@ -1,7 +1,6 @@
--- hrmorganic-planner: initial schema
--- Two allowlisted users, equal permissions. Owner-only actions (allowlist, revoking
--- others' API keys) go through server routes using the service role after checking
--- the caller's email == OWNER_EMAIL, so no owner logic lives in RLS.
+-- hrmorganic-planner: initial schema (MVP)
+-- Two users (email + password, created in the Supabase dashboard), equal permissions.
+-- A row in `profiles` is what grants access; RLS checks it via is_allowed().
 
 create extension if not exists pgcrypto;
 
@@ -9,9 +8,8 @@ create extension if not exists pgcrypto;
 create type platform     as enum ('yt', 'ig', 'tt');
 create type post_status  as enum ('idea', 'ready', 'scheduled', 'posted', 'failed');
 create type ig_graduation as enum ('SS_PERFORMANCE', 'MANUAL');
-create type actor_source as enum ('web', 'mcp', 'cron', 'webhook');
 
--- ---------------------------------------------------------------- profiles (= allowlist)
+-- ---------------------------------------------------------------- profiles (= who has access)
 create table profiles (
   id          uuid primary key default gen_random_uuid(),
   user_id     uuid unique references auth.users(id) on delete set null, -- linked on first login
@@ -126,39 +124,11 @@ create table metrics (
 create index metrics_post_idx on metrics (post_id, platform, captured_at);
 create index metrics_captured_idx on metrics (captured_at);
 
--- ---------------------------------------------------------------- activity log
-create table activity_log (
-  id          bigint generated always as identity primary key,
-  user_id     uuid references profiles(id) on delete set null,  -- null for cron
-  source      actor_source not null default 'web',
-  action      text not null,              -- e.g. post.create, post.schedule, key.revoke
-  post_id     uuid references posts(id) on delete set null,
-  details     jsonb not null default '{}'::jsonb,
-  created_at  timestamptz not null default now()
-);
-create index activity_log_created_idx on activity_log (created_at desc);
-create index activity_log_post_idx on activity_log (post_id);
-
--- ---------------------------------------------------------------- api keys (MCP)
-create table api_keys (
-  id          uuid primary key default gen_random_uuid(),
-  user_id     uuid not null references profiles(id) on delete cascade,
-  key_hash    text not null unique,       -- sha256(key) hex; key itself shown once, never stored
-  key_prefix  text not null,              -- first 8 chars, for display ("hrm_ab12…")
-  label       text not null default '',
-  created_at  timestamptz not null default now(),
-  last_used_at timestamptz,
-  revoked_at  timestamptz
-);
-create index api_keys_user_idx on api_keys (user_id);
-
 -- ---------------------------------------------------------------- RLS
 alter table profiles     enable row level security;
 alter table keywords     enable row level security;
 alter table posts        enable row level security;
 alter table metrics      enable row level security;
-alter table activity_log enable row level security;
-alter table api_keys     enable row level security;
 
 -- profiles: allowlisted users may read; writes only via service role (owner routes).
 create policy profiles_read on profiles for select to authenticated using (public.is_allowed());
@@ -171,22 +141,6 @@ create policy keywords_all on keywords for all to authenticated
 
 -- metrics: read-only for users; written by the sync cron (service role).
 create policy metrics_read on metrics for select to authenticated using (public.is_allowed());
-
--- activity_log: read all; insert only as yourself; no update/delete (append-only).
-create policy activity_read on activity_log for select to authenticated using (public.is_allowed());
-create policy activity_insert on activity_log for insert to authenticated
-  with check (public.is_allowed()
-              and user_id = (select id from public.profiles where user_id = auth.uid()));
-
--- api_keys: each user sees/creates/revokes only their own. Owner revoking others = service role.
-create policy api_keys_own_read on api_keys for select to authenticated
-  using (public.is_allowed() and user_id = (select id from public.profiles where user_id = auth.uid()));
-create policy api_keys_own_insert on api_keys for insert to authenticated
-  with check (public.is_allowed() and user_id = (select id from public.profiles where user_id = auth.uid()));
-create policy api_keys_own_revoke on api_keys for update to authenticated
-  using (public.is_allowed() and user_id = (select id from public.profiles where user_id = auth.uid()))
-  with check (user_id = (select id from public.profiles where user_id = auth.uid()));
--- no column for key_hash is ever selected by the client; routes select explicit columns.
 
 -- ---------------------------------------------------------------- storage: bucket `videos`
 -- 1 GB per-file cap on the bucket; the project-wide limit (Supabase Pro setting) must be >= this.

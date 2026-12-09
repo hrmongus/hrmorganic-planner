@@ -1,4 +1,12 @@
-# hrmorganic-planner — plan v2 (Upload-Post) — awaiting OK
+# hrmorganic-planner — plan v3 (Upload-Post, MVP)
+
+## MVP scope (2026-12-09)
+Cut for the MVP: activity_log table, API-key table + settings page, owner role, magic links,
+calendar drag-and-drop, Upload-Post webhooks, dashboard extras (comparison bars, trials panel).
+Kept: password login (2 fixed accounts), posts/keywords/metrics, TUS upload with progress,
+schedule/reschedule/cancel via Upload-Post with the safety rules below, hourly status sync +
+6-hourly views, simple dashboard (KPIs, views line, top/bottom table), 8 MCP tools.
+"By <user>" comes from posts.created_by / scheduled_by. MCP keys = env var MCP_KEYS.
 
 Provider switched from Blotato to **Upload-Post Basic** ($24/mo). Everything below was checked against
 Upload-Post's OpenAPI spec (`docs.upload-post.com/openapi.json`) and docs on 2026-12-09.
@@ -52,7 +60,7 @@ Time: send `scheduled_date` in **UTC with `Z`** and **never** send `timezone`. U
 4. **Changing video or platforms of a scheduled post** isn't possible through PATCH → the app does cancel + re-create, after a confirm dialog. Never re-create without cancelling first (duplicate).
 5. **Edits within 60 s of publish** return `409` → shown as "too late to edit"; drag is disabled for posts < 2 min out.
 6. **TikTok post ID can arrive up to 24 h late** (moderation) → views for TT stay `null` until `platform_post_id` exists; never 0.
-7. **Disconnected / expired social account** silently breaks future posts → `social_account_reauth_required` webhook → red banner + activity log.
+7. **Disconnected / expired social account** → shows up as a failed post with Upload-Post's error message (no webhook in MVP).
 8. **Fire-time state drift** (from a field report): a post edited in our DB but not synced would publish stale. Every edit of a scheduled post PATCHes Upload-Post first; the DB updates only on success.
 9. **Analytics rate limit** 100 / 5 min → sync paces requests and only refreshes posts younger than 90 days (older posts weekly).
 10. **IG trial graduation status**: not exposed in the API → panel shows "unknown" + the strategy used.
@@ -61,9 +69,9 @@ Time: send `scheduled_date` in **UTC with `Z`** and **never** send `timezone`. U
 
 - Next.js App Router on Vercel **Pro**; Supabase **Pro** (DB, Auth, Storage); Tailwind; Recharts.
 - **`lib/uploadpost.ts`** — the only file that talks to the provider: `schedule`, `publishNow`, `reschedule`, `updateText`, `cancel`, `status`, `retry`, `postViews`.
-- `lib/actions/*` — shared by UI server actions and MCP tools; each writes `activity_log` (`web|mcp|cron|webhook`).
+- `lib/actions/*` — shared by UI server actions and MCP tools; set `created_by` / `scheduled_by`.
 - Auth: **email + password** (Supabase Auth). Two accounts created once in the dashboard; public signups **off**. A `profiles` row grants access (RLS via `is_allowed()`). No magic link, no allowlist UI. Owner (`OWNER_EMAIL`) can revoke anyone's API key.
-- MCP auth: `Authorization: Bearer hrm_<random>`; sha256 stored; per-user; shown once.
+- MCP auth: `Authorization: Bearer <key>`; keys in env `MCP_KEYS` as `key:email` pairs.
 
 ### Uploads
 Browser → Supabase Storage via TUS (`tus-js-client`, 6 MB chunks, user JWT), progress bar. MCP `get_upload_url` → `createSignedUploadUrl` (PUT, or TUS with `x-signature`), 2 h. Client reads `<video>` metadata → size, width, height, duration → warn if not 9:16, block if > 300 MB with IG selected.
@@ -71,13 +79,13 @@ Browser → Supabase Storage via TUS (`tus-js-client`, 6 MB chunks, user JWT), p
 ### Status
 `idea → ready → scheduled → posted | failed`. Any platform failed → `failed` with per-platform badges; all succeeded → `posted`.
 
-### Sync `/api/cron/sync` — Vercel cron `0 */6 * * *`, `CRON_SECRET`
-1. Jobs not completed → `status?job_id` → per-platform results, IDs, URLs.
-2. Published platforms with `platform_post_id` → live views → `views[p]` + `metrics` row (`captured_at = now`). Missing → null.
-3. Webhook `/api/webhooks/upload-post` (HMAC-verified) does step 1 instantly on `upload_completed`; the cron is the safety net.
+### Sync — Vercel cron, `CRON_SECRET`
+- `/api/cron/status` hourly: jobs not completed → `status?job_id` → per-platform results, IDs, URLs.
+- `/api/cron/views` every 6 h: published platforms with `platform_post_id` → live views → `views[p]` + `metrics` row. Missing → null.
+- No webhooks in the MVP.
 
 ### UI
-Calendar week/month (Europe/Prague display, UTC stored), drag to reschedule, backlog column, editor with keyword lint (`comment X` → warn if X not in `keywords`), dashboard per spec, settings (API keys, owner: users).
+Calendar week/month (Europe/Prague display, UTC stored), backlog column, editor (reschedule = change time) with keyword lint (`comment X` → warn if X not in `keywords`), simple dashboard.
 
 ### MCP `/api/mcp`
 `@modelcontextprotocol/sdk`, stateless streamable HTTP. Tools per spec. Upload-Post's own MCP server is **not** used for posting: it would skip our calendar and activity log.
@@ -87,10 +95,9 @@ Calendar week/month (Europe/Prague display, UTC stored), drag to reschedule, bac
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
-OWNER_EMAIL=
+MCP_KEYS=
 UPLOADPOST_API_KEY=
 UPLOADPOST_PROFILE=            # profile username with YT/IG/TT connected
-UPLOADPOST_WEBHOOK_SECRET=     # returned when the webhook is registered
 CRON_SECRET=
 APP_TIMEZONE=Europe/Prague
 NEXT_PUBLIC_SITE_URL=

@@ -17,12 +17,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <nav className="flex gap-4 text-sm">
           <Link href="/">Calendar</Link>
           <Link href="/dashboard">Dashboard</Link>
-          <Link href="/settings">Settings</Link>
         </nav>
         <form action={logout} className="ml-auto flex items-center gap-3 text-sm">
           <span className="text-neutral-500">
             {user.name}
-            {user.isOwner && " · owner"}
           </span>
           <button className="underline">Sign out</button>
         </form>
