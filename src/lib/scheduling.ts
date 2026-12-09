@@ -175,9 +175,10 @@ export async function unschedulePost(id: string) {
 }
 
 /** Pull the job status and update the post. Returns the new status. */
-export async function syncPostStatus(id: string): Promise<string> {
+export async function syncPostStatus(id: string, opts: { includePosted?: boolean } = {}): Promise<string> {
   const r = await load(id);
-  if (r.status !== "scheduled" && r.status !== "failed") return r.status;
+  // 'posted' is re-checked only to pick up late TikTok post IDs (released after moderation, up to 24 h).
+  if (r.status !== "scheduled" && r.status !== "failed" && !(opts.includePosted && r.status === "posted")) return r.status;
   if (!r.upload_post_job_id && !r.upload_post_request_id) return r.status;
   const st = await getStatus({ jobId: r.upload_post_job_id, requestId: r.upload_post_request_id });
 
