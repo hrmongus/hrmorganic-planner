@@ -93,11 +93,12 @@ Calendar week/month (America/New_York display + Prague hint, UTC stored), backlo
 ## 4. Env vars
 ```
 NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_SECRET_KEY=
 MCP_KEYS=
 UPLOADPOST_API_KEY=
 UPLOADPOST_PROFILE=            # profile username with YT/IG/TT connected
+UPLOADPOST_MODE=private        # private = TT only-me + YT private, IG refused; public = live
 CRON_SECRET=
 APP_TIMEZONE=America/New_York
 HOME_TIMEZONE=Europe/Prague

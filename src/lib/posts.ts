@@ -61,6 +61,7 @@ export async function savePost(actorId: string, raw: PostInput, id?: string) {
     ig_trial_graduation: input.igTrialGraduation,
     manychat_keyword: input.manychatKeyword,
     notes: input.notes,
+    upload_post: {}, // clears a stale scheduling error
     ...(input.video !== undefined && {
       video_url: input.video?.url ?? null,
       video_path: input.video?.path ?? null,

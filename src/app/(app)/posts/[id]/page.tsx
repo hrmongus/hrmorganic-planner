@@ -4,6 +4,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { env } from "@/lib/env";
 import { POST_COLUMNS } from "@/lib/posts";
 import { PostEditor, type EditorPost } from "@/components/post-editor";
+import { postingMode } from "@/lib/uploadpost";
+
+// Scheduling sends the video URL to Upload-Post, which can take a while for big files.
+export const maxDuration = 300;
 
 export default async function EditPostPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser();
@@ -17,7 +21,7 @@ export default async function EditPostPage({ params }: { params: Promise<{ id: s
   return (
     <>
       <h1 className="mb-4 text-xl font-semibold">Edit post</h1>
-      <PostEditor post={post as unknown as EditorPost} keywords={(kw ?? []).map((k) => k.keyword)} tz={env.timezone()} homeTz={env.homeTimezone()} />
+      <PostEditor post={post as unknown as EditorPost} keywords={(kw ?? []).map((k) => k.keyword)} tz={env.timezone()} homeTz={env.homeTimezone()} mode={postingMode()} />
     </>
   );
 }
