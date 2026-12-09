@@ -85,7 +85,7 @@ Browser → Supabase Storage via TUS (`tus-js-client`, 6 MB chunks, user JWT), p
 - No webhooks in the MVP.
 
 ### UI
-Calendar week/month (Europe/Prague display, UTC stored), backlog column, editor (reschedule = change time) with keyword lint (`comment X` → warn if X not in `keywords`), simple dashboard.
+Calendar week/month (America/New_York display + Prague hint, UTC stored), backlog column, editor (reschedule = change time) with keyword lint (`comment X` → warn if X not in `keywords`), simple dashboard.
 
 ### MCP `/api/mcp`
 `@modelcontextprotocol/sdk`, stateless streamable HTTP. Tools per spec. Upload-Post's own MCP server is **not** used for posting: it would skip our calendar and activity log.
@@ -99,7 +99,8 @@ MCP_KEYS=
 UPLOADPOST_API_KEY=
 UPLOADPOST_PROFILE=            # profile username with YT/IG/TT connected
 CRON_SECRET=
-APP_TIMEZONE=Europe/Prague
+APP_TIMEZONE=America/New_York
+HOME_TIMEZONE=Europe/Prague
 NEXT_PUBLIC_SITE_URL=
 ```
 

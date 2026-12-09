@@ -13,3 +13,6 @@ grant all on all sequences in schema public to service_role;
 grant usage, select on all sequences in schema public to authenticated;
 
 revoke all on all tables in schema public from anon;
+
+-- authenticated inherited TRUNCATE/TRIGGER/REFERENCES; TRUNCATE bypasses RLS, so drop them.
+revoke truncate, trigger, references on all tables in schema public from authenticated;

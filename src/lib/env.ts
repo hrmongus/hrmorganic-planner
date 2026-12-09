@@ -10,5 +10,8 @@ export const env = {
     req("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY),
   supabaseSecretKey: () => req("SUPABASE_SECRET_KEY", process.env.SUPABASE_SECRET_KEY),
   siteUrl: () => (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/$/, ""),
-  timezone: () => process.env.APP_TIMEZONE ?? "Europe/Prague",
+  /** Zone the calendar/editor show and accept (posting times). Stored values are always UTC. */
+  timezone: () => process.env.APP_TIMEZONE ?? "America/New_York",
+  /** Shown next to times as a convenience ("= 21:00 Prague"). Empty string disables it. */
+  homeTimezone: () => process.env.HOME_TIMEZONE ?? "Europe/Prague",
 };
