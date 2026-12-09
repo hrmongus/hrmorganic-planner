@@ -1,87 +1,101 @@
-# hrmorganic-planner — plan (awaiting OK)
+# hrmorganic-planner — plan v2 (Upload-Post) — awaiting OK
 
-## 1. Blotato API findings (docs read 2026-12-09, help.blotato.com)
+Provider switched from Blotato to **Upload-Post Basic** ($24/mo). Everything below was checked against
+Upload-Post's OpenAPI spec (`docs.upload-post.com/openapi.json`) and docs on 2026-12-09.
 
-Base `https://backend.blotato.com/v2`, header `blotato-api-key: <key>` (not Bearer; `api.blotato.com` is not valid).
+## 1. Upload-Post facts the build depends on
+
+Base `https://api.upload-post.com/api`, header `Authorization: Apikey <key>` (not `Bearer`).
+Everything posts to one **profile** (`user` = profile username) that has YT + IG + TT connected.
 
 | Need | Endpoint | Notes |
 |---|---|---|
-| Accounts | `GET /users/me/accounts` | gives `accountId` per platform — stored as env `BLOTATO_ACCOUNT_ID_{YT,IG,TT}` |
-| Schedule | `POST /posts` (30/min) | body `{ post: {accountId, content:{text, mediaUrls, platform}, target:{targetType,…}}, scheduledTime }`. `scheduledTime` is **top level**, ISO 8601 with offset. Returns `201 {postSubmissionId, scheduledTime}` |
-| IG trial | `post.target.trial = { graduationStrategy: "MANUAL" \| "SS_PERFORMANCE" }` | reels only; IG `mediaType` defaults to `reel` for video. Spec's field name is correct. |
-| Submission status | `GET /posts/:postSubmissionId` | `in-progress \| scheduled \| published \| failed`; `publicUrl`, `errorMessage` |
-| Reschedule / edit / cancel | `PATCH /schedules/:id` `{patch:{scheduledTime, draft?}}`, `DELETE /schedules/:id` | needs **schedule id**, not submission id; time must be future; `draft` must be full object |
-| Status + views | `GET /posts?since&until&status&platform` (60/min) | published items carry `state.postUrl` + `state.analytics.{latest,history}` |
-| Single post analytics | `GET /posts/:publishedId/analytics` | needs **published post id** |
+| Schedule | `POST /upload` (multipart) | `user`, `platform[]` = `youtube`/`instagram`/`tiktok`, `video` = file **or public URL**, `scheduled_date` (ISO-8601, future, ≤365 d). Returns `202 {job_id, scheduled_date}`. One job covers all platforms. |
+| Publish now | same, without `scheduled_date` | **Omitting `scheduled_date` publishes immediately.** Guarded (see §3). |
+| Status | `GET /uploadposts/status?job_id=` | `pending/in_progress/completed` + per-platform `results[]` with `success`, `message`, `platform_post_id`, `post_url`, `post_id_resolved_late` |
+| Edit / reschedule | `PATCH /uploadposts/schedule/{job_id}` | date, text, options. **Media, profile and platforms can't change.** Refused (`409`) within 60 s of publish or once picked up. |
+| Cancel | `DELETE /uploadposts/schedule/{job_id}` | |
+| Retry failed | `POST /uploadposts/posts/retry` | retries a failed upload |
+| Views (live) | `GET /uploadposts/post-analytics?platform_post_id=&platform=&user=` | fetched live from the platform on request. Limit 100 req / 5 min. Keys differ per platform → use `primary_impressions_field` / `available_metrics`. |
+| Webhooks | `POST /uploadposts/users/notifications` | events incl. `upload_completed`, `social_account_reauth_required`, `post_analytics_updated`; HMAC `webhook_secret` |
 
-Required per-platform target fields (not in the spec, I will default them — confirm):
-- **YouTube**: `title` (← post.title), `privacyStatus: "public"`, `shouldNotifySubscribers: true`.
-- **TikTok**: `privacyLevel: "PUBLIC_TO_EVERYONE"`, `disabledComments/Duet/Stitch: false`, `isBrandedContent: false`, `isYourBrand: false`, `isAiGenerated: false`.
-- **Instagram**: none required; `shareToFeed` left default.
+### Field mapping — the trap that would have bitten us
+Upload-Post's **`title` is the caption** for IG/TikTok, not a title. Correct mapping:
 
-### Contradictions / risks vs. spec
+| Our field | Upload-Post field |
+|---|---|
+| `caption` | `title` (default caption for IG + TT) and `youtube_description` |
+| `title` | `youtube_title` (YouTube's video title; max 100 chars) |
+| `ig_trial=false` | `share_mode=CUSTOM` |
+| `ig_trial=true, SS_PERFORMANCE` | `share_mode=TRIAL_REELS_SHARE_TO_FOLLOWERS_IF_LIKED` |
+| `ig_trial=true, MANUAL` | `share_mode=TRIAL_REELS_DONT_SHARE_TO_FOLLOWERS` |
+| — | IG `media_type=REELS`; `share_to_feed` only for non-trial reels |
+| — | TikTok `privacy_level=PUBLIC_TO_EVERYONE`, `post_mode=DIRECT_POST` (not `MEDIA_UPLOAD` = drafts), duet/stitch/comments on, `is_aigc=false`, brand toggles false |
+| — | YouTube `privacyStatus=public`, `selfDeclaredMadeForKids=false` |
 
-1. **"Missing scheduledTime = publish now."** Blotato publishes immediately if `scheduledTime` is absent. The client will refuse to build a request without `scheduledTime` unless `publishNow === true` is passed explicitly, and the server rejects `scheduled_at < now + 2 min`.
-2. **Three different IDs, no documented link between them.** `postSubmissionId` (create) ≠ schedule id (PATCH/DELETE) ≠ published post id (analytics). Blotato's own docs say to find the others by matching listings. Plan: correlate on `platform + accountId + mediaUrls[0] == our video_url` (video URL is unique per post), fallback `platform + time ±5 min + text`. Resolved IDs are cached in `posts.blotato_ids`. **Unverified:** whether Blotato echoes our media URL or re-hosts it — must test with your real key in step 4.
-3. **IG trial graduation is not exposed** anywhere in the API (confirmed via docs query). The trials panel will always show "unknown" + the strategy used. No inference.
-4. **Metrics cadence depends on your Blotato plan, not our cron.** Blotato snapshots at fixed checkpoints after publish: Solo = 1d/7d/14d/30d only; Team = 2h, daily to d8, then every 2–3d to d30; Agency adds 6h and 90d. Reading never triggers a fetch. So a 6h cron on Solo mostly re-reads the same snapshot — growth charts will have ≤4 points per post. Metrics also require a paid plan. `metrics.captured_at` = Blotato's `fetchedAt` with a unique key, so re-syncs are idempotent and we can backfill `history`.
-5. **YouTube views lag** (Analytics API, finalized views) — Blotato numbers will be below the public counter. Not a bug.
-6. **Vercel cron every 6h needs Vercel Pro.** Hobby limits cron to once/day. If you're on Hobby: Supabase `pg_cron` + `pg_net` calling `/api/cron/sync` with `CRON_SECRET`. Tell me which.
-7. **Supabase file size limit**: Free plan global limit is 50 MB per file. 1080p Shorts usually fit; 4K won't. Pro allows raising it.
-8. Analytics only exist for posts published *through Blotato*. Anything posted manually never gets views here.
+Time: send `scheduled_date` in **UTC with `Z`** and **never** send `timezone`. Upload-Post reads `scheduled_date` in `timezone` when it's set, so sending both risks a shifted time.
 
-Bonus finding: Blotato has a native IG/FB **DM-automation API** (`/dm-automations`). Out of scope; `keywords` stays a manual ManyChat mirror.
+### Limits enforced in the editor
+- Caption ≤ 2,200 chars (IG); TikTok counts UTF-16 units (emoji = 2). YouTube title ≤ 100, description ≤ 5,000.
+- **Instagram: 300 MB max**, 3 s minimum. TikTok 3 GB. Bucket cap 1 GB.
+- Upload-Post rejects posts containing hashtags on its banned-Instagram list → surface its error verbatim.
+- Daily caps per account: TikTok 15, IG 50, YouTube 30 (irrelevant at your volume; `429` handled).
 
-## 2. Architecture
+## 2. Mistakes found and designed out (the "Blotato lesson" list)
 
-- Next.js App Router on Vercel; Supabase (Postgres, Auth, Storage); Tailwind; Recharts.
-- `lib/supabase/{server,browser,admin}.ts` — admin = service role, server-only.
-- `lib/blotato.ts` — typed client, no direct platform APIs. `schedulePost(post, {publishNow?})`, `reschedule`, `cancel`, `listPosts`.
-- `lib/actions/*` — one module per mutation; each writes `activity_log` with `{user_id, source: web|mcp|cron}`. Both the UI (server actions) and MCP tools call the same functions, so the logic and logging are identical.
-- Auth (dashboard): magic link. Public signups **disabled** in Supabase; the owner's "add user" creates the auth user via service role. Login form checks the allowlist first; RLS `is_allowed()` is the real gate.
-- Auth (MCP): `Authorization: Bearer hrm_<32 random bytes b64url>`; stored as sha256 hex; lookup by hash, reject revoked, touch `last_used_at`. Requests then run with the service role + explicit actor (API keys aren't Supabase JWTs).
-- Owner-only (`OWNER_EMAIL`): `/settings/users` (allowlist CRUD) and revoking any key — server routes check session email, then use service role.
+1. **Upload-Post's own upload storage is temporary** (`staging_ttl_hours`; there's no persistent media library). Backlog videos can sit for weeks, so **videos stay in our Supabase bucket** and we pass the public URL. Needs **Supabase Pro ($25/mo)**: Free caps files at 50 MB and pauses idle projects.
+2. **No idempotency key on `POST /upload`** (checked: none in the spec). Retrying after a timeout could double-post. Design:
+   - write `provider_state='submitting'` *before* calling;
+   - on an uncertain failure, **never auto-retry**: look in `GET /uploadposts/schedule` for a job matching our date + caption first;
+   - "Retry" only uses Upload-Post's `posts/retry` on a failed job.
+3. **Accidental publish-now.** The client throws unless `scheduled_at ≥ now + 2 min`, or `publishNow: true` is passed explicitly *and* the UI confirmed. MCP `schedule_post` defaults `publish_now=false`.
+4. **Changing video or platforms of a scheduled post** isn't possible through PATCH → the app does cancel + re-create, after a confirm dialog. Never re-create without cancelling first (duplicate).
+5. **Edits within 60 s of publish** return `409` → shown as "too late to edit"; drag is disabled for posts < 2 min out.
+6. **TikTok post ID can arrive up to 24 h late** (moderation) → views for TT stay `null` until `platform_post_id` exists; never 0.
+7. **Disconnected / expired social account** silently breaks future posts → `social_account_reauth_required` webhook → red banner + activity log.
+8. **Fire-time state drift** (from a field report): a post edited in our DB but not synced would publish stale. Every edit of a scheduled post PATCHes Upload-Post first; the DB updates only on success.
+9. **Analytics rate limit** 100 / 5 min → sync paces requests and only refreshes posts younger than 90 days (older posts weekly).
+10. **IG trial graduation status**: not exposed in the API → panel shows "unknown" + the strategy used.
+
+## 3. Architecture (changes from v1 in bold)
+
+- Next.js App Router on Vercel **Pro**; Supabase **Pro** (DB, Auth, Storage); Tailwind; Recharts.
+- **`lib/uploadpost.ts`** — the only file that talks to the provider: `schedule`, `publishNow`, `reschedule`, `updateText`, `cancel`, `status`, `retry`, `postViews`.
+- `lib/actions/*` — shared by UI server actions and MCP tools; each writes `activity_log` (`web|mcp|cron|webhook`).
+- Auth: magic link, public signups disabled, allowlist in `profiles`, RLS via `is_allowed()`. Owner (`OWNER_EMAIL`) manages allowlist + revokes any API key via service-role routes.
+- MCP auth: `Authorization: Bearer hrm_<random>`; sha256 stored; per-user; shown once.
 
 ### Uploads
-- Dashboard: `tus-js-client` → `https://<ref>.storage.supabase.co/storage/v1/upload/resumable`, 6 MB chunks, user's JWT, progress bar. mp4/mov only (also enforced by bucket `allowed_mime_types`). 9:16 check client-side via `<video>` metadata (warn, don't block).
-- MCP `get_upload_url(filename)`: server calls `createSignedUploadUrl(path)` → returns the signed URL (plain PUT) **and** token for TUS (`x-signature` header), plus the final public URL. Valid 2h.
-- Path: `videos/<yyyy>/<uuid>/<sanitized-filename>` → unique public URL per post (also the Blotato correlation key).
+Browser → Supabase Storage via TUS (`tus-js-client`, 6 MB chunks, user JWT), progress bar. MCP `get_upload_url` → `createSignedUploadUrl` (PUT, or TUS with `x-signature`), 2 h. Client reads `<video>` metadata → size, width, height, duration → warn if not 9:16, block if > 300 MB with IG selected.
 
-### Post status
-`idea → ready → scheduled → posted | failed`. Per-platform state in `blotato_ids[p].status`. Aggregate: any platform failed → `failed`; all published → `posted`; otherwise `scheduled`. Retry only schedules platforms without a `submission_id` (never re-POST a successful one → no duplicates).
+### Status
+`idea → ready → scheduled → posted | failed`. Any platform failed → `failed` with per-platform badges; all succeeded → `posted`.
 
-### Calendar
-Week + month grid in Europe/Prague (`APP_TIMEZONE`), stored UTC. Drag (dnd-kit) → `reschedulePost`: if scheduled, `PATCH /schedules/:id` per platform first, DB only after all succeed; posted posts can't be dragged. Backlog column = idea + ready.
+### Sync `/api/cron/sync` — Vercel cron `0 */6 * * *`, `CRON_SECRET`
+1. Jobs not completed → `status?job_id` → per-platform results, IDs, URLs.
+2. Published platforms with `platform_post_id` → live views → `views[p]` + `metrics` row (`captured_at = now`). Missing → null.
+3. Webhook `/api/webhooks/upload-post` (HMAC-verified) does step 1 instantly on `upload_completed`; the cron is the safety net.
 
-### Editor
-Upload, title, caption, platforms, datetime (Prague), IG trial toggle + strategy, keyword picker. Caption lint: regex `comment\s+["“]?([A-Z0-9_]+)` (case-insensitive) → warn if not in `keywords`.
-
-### Sync cron `/api/cron/sync` (protected by `CRON_SECRET`)
-1. Pending submissions → `GET /posts/:submissionId`, update per-platform status.
-2. `GET /posts?since=<oldest active post − 1d>&status=published&status=failed&status=scheduled`, paginate, correlate, store schedule/published IDs + `publicUrl`.
-3. For published items: `views[p] = latest.metrics.viewsCount ?? null` (string → bigint); insert every `history` snapshot into `metrics` (`on conflict do nothing`).
-4. Log one `cron` activity row with counts. Missing metric → null, never 0.
-
-### Dashboard `/dashboard`
-KPI row (posts, total views, avg/post, best post; 7d/30d/90d toggle), views-over-time line per platform (summed latest-per-post snapshots by day), per-post platform comparison bars, IG trials panel, top/bottom 10 table with keyword column, empty states.
+### UI
+Calendar week/month (Europe/Prague display, UTC stored), drag to reschedule, backlog column, editor with keyword lint (`comment X` → warn if X not in `keywords`), dashboard per spec, settings (API keys, owner: users).
 
 ### MCP `/api/mcp`
-`@modelcontextprotocol/sdk`, stateless streamable HTTP (no sessions — fits serverless). Tools: `list_posts(range,status)`, `create_post(title,caption,platforms,scheduled_at?,video_url,ig_trial?,manychat_keyword?)`, `get_upload_url(filename)`, `schedule_post(id, publish_now?=false)`, `reschedule_post(id,time)`, `get_performance(range)`, `list_keywords`, `add_keyword`.
+`@modelcontextprotocol/sdk`, stateless streamable HTTP. Tools per spec. Upload-Post's own MCP server is **not** used for posting: it would skip our calendar and activity log.
 
-## 3. Env vars (`.env.example`)
+## 4. Env vars
 ```
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
 OWNER_EMAIL=
-BLOTATO_API_KEY=
-BLOTATO_ACCOUNT_ID_YT=
-BLOTATO_ACCOUNT_ID_IG=
-BLOTATO_ACCOUNT_ID_TT=
+UPLOADPOST_API_KEY=
+UPLOADPOST_PROFILE=            # profile username with YT/IG/TT connected
+UPLOADPOST_WEBHOOK_SECRET=     # returned when the webhook is registered
 CRON_SECRET=
 APP_TIMEZONE=Europe/Prague
 NEXT_PUBLIC_SITE_URL=
 ```
 
-## 4. Build order
-DB/RLS → auth → uploads → Blotato client + schedule → calendar → sync cron → dashboard → MCP → README. Demo after each. Nothing hits a live Blotato account (= public post) without your explicit go; test scheduling uses TikTok `SELF_ONLY` / YouTube `private` on a far-future date, then cancel, only after you approve.
+## 5. Build order
+DB/RLS → auth → uploads → Upload-Post client + schedule → calendar → sync + webhook → dashboard → MCP → README.
+First live test, only after your go: one TikTok `SELF_ONLY` + YouTube `private` post scheduled a week out, then edit, reschedule, cancel. Nothing public.

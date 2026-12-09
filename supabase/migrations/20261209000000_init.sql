@@ -9,7 +9,7 @@ create extension if not exists pgcrypto;
 create type platform     as enum ('yt', 'ig', 'tt');
 create type post_status  as enum ('idea', 'ready', 'scheduled', 'posted', 'failed');
 create type ig_graduation as enum ('SS_PERFORMANCE', 'MANUAL');
-create type actor_source as enum ('web', 'mcp', 'cron');
+create type actor_source as enum ('web', 'mcp', 'cron', 'webhook');
 
 -- ---------------------------------------------------------------- profiles (= allowlist)
 create table profiles (
@@ -73,20 +73,26 @@ create unique index keywords_keyword_upper_idx on keywords (upper(keyword));
 create table posts (
   id                   uuid primary key default gen_random_uuid(),
   title                text not null default '',
-  video_url            text,               -- public URL in bucket `videos`
+  video_url            text,               -- public URL in our bucket `videos` (persistent; Upload-Post staging expires)
   video_path           text,               -- storage object path (for delete/cleanup)
-  caption              text not null default '',
+  video_size_bytes     bigint,
+  video_width          int,
+  video_height         int,
+  video_duration_s     numeric(7,2),
+  caption              text not null default '',  -- IG caption, TikTok caption, YouTube description
   platforms            platform[] not null default '{}',
   scheduled_at         timestamptz,        -- UTC
   ig_trial             boolean not null default false,
   ig_trial_graduation  ig_graduation not null default 'SS_PERFORMANCE',
   manychat_keyword     text,               -- soft reference to keywords.keyword
   status               post_status not null default 'idea',
-  -- per platform: {"yt": {"submission_id","schedule_id","published_id","public_url",
-  --                       "status","error","scheduled_time"}, "ig": {...}, "tt": {...}}
-  blotato_ids          jsonb not null default '{}'::jsonb,
+  -- Upload-Post: one job per post covering all platforms.
+  upload_post_job_id   text unique,        -- from POST /upload with scheduled_date
+  upload_post_request_id text,             -- from status/webhook once processing starts
+  -- per platform: {"yt": {"platform_post_id","post_url","status","error","post_id_resolved_late"}, ...}
+  upload_post          jsonb not null default '{}'::jsonb,
   -- latest views per platform, null = not reported: {"yt": 1234, "ig": null, "tt": 88}
-  views                jsonb not null default '{}'::jsonb,
+  views                jsonb not null default '{}'::jsonb,  -- values: bigint or null, never faked
   views_synced_at      timestamptz,
   notes                text,
   created_by           uuid references profiles(id) on delete set null,
@@ -113,9 +119,9 @@ create table metrics (
   post_id      uuid not null references posts(id) on delete cascade,
   platform     platform not null,
   views        bigint,                     -- null = platform did not report views; never 0-filled
-  captured_at  timestamptz not null,       -- Blotato snapshot fetchedAt, not our sync time
+  captured_at  timestamptz not null,       -- when we read the live value from Upload-Post
   synced_at    timestamptz not null default now(),
-  unique (post_id, platform, captured_at)  -- re-syncing the same snapshot is a no-op
+  unique (post_id, platform, captured_at)
 );
 create index metrics_post_idx on metrics (post_id, platform, captured_at);
 create index metrics_captured_idx on metrics (captured_at);
@@ -183,12 +189,14 @@ create policy api_keys_own_revoke on api_keys for update to authenticated
 -- no column for key_hash is ever selected by the client; routes select explicit columns.
 
 -- ---------------------------------------------------------------- storage: bucket `videos`
-insert into storage.buckets (id, name, public, allowed_mime_types)
-values ('videos', 'videos', true, array['video/mp4', 'video/quicktime'])
+-- 1 GB per-file cap on the bucket; the project-wide limit (Supabase Pro setting) must be >= this.
+-- Instagram's own 300 MB cap is enforced in the app when IG is selected.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('videos', 'videos', true, 1073741824, array['video/mp4', 'video/quicktime'])
 on conflict (id) do nothing;
 
--- public=true gives anonymous read via the public URL (Blotato needs it).
--- Writes only for allowlisted users (TUS with their JWT, or signed-upload tokens minted server-side).
+-- public=true gives anonymous read via the public URL (Upload-Post fetches it from there).
+-- Writes only for allowlisted users (TUS with their JWT; MCP gets a signed-upload token minted server-side).
 create policy videos_insert on storage.objects for insert to authenticated
   with check (bucket_id = 'videos' and public.is_allowed());
 create policy videos_update on storage.objects for update to authenticated
