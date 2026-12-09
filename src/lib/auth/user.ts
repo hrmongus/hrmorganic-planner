@@ -11,10 +11,7 @@ export function isOwnerEmail(email: string | null | undefined) {
   return !!email && email.trim().toLowerCase() === env.ownerEmail();
 }
 
-/**
- * Current allowlisted user, or null. The owner is bootstrapped into `profiles`
- * on first login so the allowlist is never empty.
- */
+/** Current user with a profile, or null. */
 export const getUser = cache(async (): Promise<AppUser | null> => {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
@@ -22,7 +19,7 @@ export const getUser = cache(async (): Promise<AppUser | null> => {
   return resolveAppUser(claims?.sub, claims?.email as string | undefined);
 });
 
-/** Map an authenticated identity to an allowlisted profile (bootstrapping the owner). */
+/** Map an authenticated identity to its profile. No profile row = no access (defense in depth). */
 export async function resolveAppUser(
   authId: string | undefined,
   rawEmail: string | undefined,
@@ -31,21 +28,12 @@ export async function resolveAppUser(
   if (!authId || !email) return null;
 
   const admin = createAdminClient();
-  let { data: profile } = await admin
+  const { data: profile } = await admin
     .from("profiles")
     .select("id, email, name, user_id")
     .ilike("email", email)
     .maybeSingle();
 
-  if (!profile && isOwnerEmail(email)) {
-    const { data: created, error } = await admin
-      .from("profiles")
-      .insert({ email, name: email.split("@")[0], user_id: authId })
-      .select("id, email, name, user_id")
-      .single();
-    if (error) throw error;
-    profile = created;
-  }
   if (!profile) return null;
 
   if (!profile.user_id) {
@@ -56,7 +44,7 @@ export async function resolveAppUser(
 
 export async function requireUser(): Promise<AppUser> {
   const user = await getUser();
-  if (!user) redirect("/login?error=not_allowed");
+  if (!user) redirect("/login");
   return user;
 }
 

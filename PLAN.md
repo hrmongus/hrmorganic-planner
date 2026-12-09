@@ -62,7 +62,7 @@ Time: send `scheduled_date` in **UTC with `Z`** and **never** send `timezone`. U
 - Next.js App Router on Vercel **Pro**; Supabase **Pro** (DB, Auth, Storage); Tailwind; Recharts.
 - **`lib/uploadpost.ts`** — the only file that talks to the provider: `schedule`, `publishNow`, `reschedule`, `updateText`, `cancel`, `status`, `retry`, `postViews`.
 - `lib/actions/*` — shared by UI server actions and MCP tools; each writes `activity_log` (`web|mcp|cron|webhook`).
-- Auth: magic link, public signups disabled, allowlist in `profiles`, RLS via `is_allowed()`. Owner (`OWNER_EMAIL`) manages allowlist + revokes any API key via service-role routes.
+- Auth: **email + password** (Supabase Auth). Two accounts created once in the dashboard; public signups **off**. A `profiles` row grants access (RLS via `is_allowed()`). No magic link, no allowlist UI. Owner (`OWNER_EMAIL`) can revoke anyone's API key.
 - MCP auth: `Authorization: Bearer hrm_<random>`; sha256 stored; per-user; shown once.
 
 ### Uploads

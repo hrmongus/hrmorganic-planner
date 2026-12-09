@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC_PATHS = ["/login", "/auth", "/api/mcp", "/api/cron", "/api/webhooks"];
+const PUBLIC_PATHS = ["/login", "/api/mcp", "/api/cron", "/api/webhooks"];
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -34,6 +34,6 @@ export async function updateSession(request: NextRequest) {
     url.search = "";
     return NextResponse.redirect(url);
   }
-  // Allowlist is enforced in requireUser() (server) and by RLS; the proxy only checks "logged in".
+  // Profile check happens in requireUser() and in RLS; the proxy only checks "logged in".
   return response;
 }
