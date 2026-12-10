@@ -1,0 +1,31 @@
+// Shared (client + server) definitions for the video ideas board.
+export const IDEA_STATUSES = [
+  "idea", "draft", "script_draft", "script_approved", "recorded", "for_editing", "draft_edit", "approved",
+] as const;
+export type IdeaStatus = (typeof IDEA_STATUSES)[number];
+
+export const IDEA_LABEL: Record<IdeaStatus, string> = {
+  idea: "Idea",
+  draft: "Draft",
+  script_draft: "Script draft",
+  script_approved: "Script approved",
+  recorded: "Recorded",
+  for_editing: "For editing",
+  draft_edit: "Draft edit",
+  approved: "Approved",
+};
+
+export const IDEA_BUCKET = "idea-files";
+export const IDEA_TEMPLATE = "## Idea\n\n\n## Script\n\n\n## Notes\n";
+
+export const nextStatus = (s: IdeaStatus): IdeaStatus | null => IDEA_STATUSES[IDEA_STATUSES.indexOf(s) + 1] ?? null;
+
+/** Filesystem/markdown-safe file name (no spaces, so `assets/<name>` links work unescaped). */
+export function safeFileName(name: string) {
+  const clean = name.normalize("NFKD").replace(/[^\w.\-]+/g, "_").replace(/^_+/, "");
+  return (clean || "file").slice(-80);
+}
+
+export function slug(name: string) {
+  return name.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").toLowerCase().slice(0, 60) || "idea";
+}

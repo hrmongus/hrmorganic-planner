@@ -108,3 +108,12 @@ NEXT_PUBLIC_SITE_URL=
 ## 5. Build order
 DB/RLS → auth → uploads → Upload-Post client + schedule → calendar → sync → dashboard → MCP → README.
 First live test, only after your go: one TikTok `SELF_ONLY` + YouTube `private` post scheduled a week out, then edit, reschedule, cancel. Nothing public.
+
+## 6. Video ideas board (added 2026-12-10)
+- Table `ideas` (name, status, markdown body) + private bucket `idea-files` (`<idea_id>/<file>`), migration `20261210000000_ideas.sql`.
+- Statuses: Idea → Draft → Script draft → Script approved → Recorded → For editing → Draft edit → Approved.
+- `/ideas`: board (column per status) or list. Detail: name, status dropdown + "next" button, autosaved markdown body
+  (new ideas start with Idea / Script / Notes headings), paste/drop images or files into the text (uploaded, linked as
+  `assets/<file>`), file panel (TUS, ≤5 GB), preview.
+- Export: browser-built ZIP `<slug>/idea.md` + `<slug>/assets/*` (relative links), streamed to disk in Chrome. For Claude Code.
+- Approved → "Create post" opens the post editor with the title filled in. No drag-and-drop.

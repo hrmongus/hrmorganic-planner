@@ -16,6 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <span className="font-semibold">hrmorganic</span>
         <nav className="flex gap-4 text-sm">
           <Link href="/">Calendar</Link>
+          <Link href="/ideas">Ideas</Link>
           <Link href="/dashboard">Dashboard</Link>
         </nav>
         <form action={logout} className="ml-auto flex items-center gap-3 text-sm">
