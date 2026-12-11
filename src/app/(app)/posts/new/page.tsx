@@ -16,7 +16,6 @@ export default async function NewPostPage({ searchParams }: { searchParams: Prom
   const { data: kw } = await createAdminClient().from("keywords").select("keyword").order("keyword");
   return (
     <>
-      <h1 className="mb-4 text-xl font-semibold">New post</h1>
       <PostEditor
         keywords={(kw ?? []).map((k) => k.keyword)}
         tz={env.timezone()}

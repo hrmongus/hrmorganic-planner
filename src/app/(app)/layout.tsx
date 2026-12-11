@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/user";
 import { signOut } from "@/app/login/actions";
+import { NavLinks } from "@/components/nav-links";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
@@ -12,21 +13,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
   return (
     <div className="min-h-screen">
-      <header className="flex items-center gap-6 border-b bg-white px-6 py-3">
-        <span className="font-semibold">hrmorganic</span>
-        <nav className="flex gap-4 text-sm">
-          <Link href="/">Calendar</Link>
-          <Link href="/ideas">Ideas</Link>
-          <Link href="/dashboard">Dashboard</Link>
-        </nav>
-        <form action={logout} className="ml-auto flex items-center gap-3 text-sm">
-          <span className="text-neutral-500">
-            {user.name}
-          </span>
-          <button className="underline">Sign out</button>
+      <header className="sticky top-0 z-40 flex h-14 items-center gap-6 bg-ink px-6 text-paper">
+        <Link href="/" className="flex items-center gap-2.5">
+          <span className="pg-disc" />
+          <span className="font-slogan text-xl uppercase leading-none tracking-wide">hrmorganic</span>
+          <span className="hidden text-[9px] font-bold uppercase tracking-[.2em] text-paper/55 sm:inline">Propagandistan · Planner</span>
+        </Link>
+        <NavLinks />
+        <form action={logout} className="ml-auto flex items-center gap-4">
+          <span className="text-[10px] font-bold uppercase tracking-[.2em] text-paper/60">{user.name}</span>
+          <button className="text-[10px] font-bold uppercase tracking-[.2em] text-paper underline">Sign out</button>
         </form>
       </header>
-      <main className="p-6">{children}</main>
+      <main className="px-6 py-6">{children}</main>
     </div>
   );
 }

@@ -75,73 +75,76 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const bottom = ranked.length > 10 ? [...ranked].reverse().slice(0, 10) : [];
   const noViews = posts.length - withViews.length;
 
-  const tile = "rounded border bg-white p-4";
+  const big = "font-slogan text-5xl leading-none";
   return (
     <div className="flex max-w-6xl flex-col gap-6">
-      <div className="flex items-center gap-3">
-        <h1 className="text-xl font-semibold">Dashboard</h1>
+      <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <p className="pg-meta mb-1">Last {d} days · {tz.replace("_", " ")}</p>
+          <h1 className="pg-h1">Dashboard<span className="text-brand">.</span></h1>
+        </div>
         <div className="ml-auto flex gap-1">
           {RANGES.map((r) => (
-            <Link key={r} href={`/dashboard?d=${r}`} className={`rounded border px-2.5 py-1 text-sm ${r === d ? "bg-black text-white" : "bg-white"}`}>{r} days</Link>
+            <Link key={r} href={`/dashboard?d=${r}`} aria-pressed={r === d} className="pg-btn pg-btn-sm">{r} days</Link>
           ))}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div className={tile}><p className="text-xs text-neutral-500">Published ({d} d)</p><p className="text-2xl font-semibold">{posts.length}</p></div>
-        <div className={tile}>
-          <p className="text-xs text-neutral-500">Views on those posts</p>
-          <p className="text-2xl font-semibold">{withViews.length ? compact(totalViews) : "—"}</p>
-          <p className="mt-1 text-xs text-neutral-500">{perPlatform.map(({ pl, sum }) => `${PLATFORM_LABEL[pl]} ${sum == null ? "—" : compact(sum)}`).join(" · ")}</p>
+      <div className="grid grid-cols-2 border-2 border-ink md:grid-cols-4">
+        <div className="border-ink p-4 md:border-r-2"><p className="pg-meta mb-2">Published</p><p className={big}>{posts.length}</p></div>
+        <div className="border-ink bg-brand p-4 text-paper md:border-r-2">
+          <p className="mb-2 text-[9px] font-bold uppercase tracking-[.2em] text-paper/80">Views on those posts</p>
+          <p className={big}>{withViews.length ? compact(totalViews) : "—"}</p>
+          <p className="mt-2 text-[10px] font-bold uppercase tracking-[.12em] text-paper/85">{perPlatform.map(({ pl, sum }) => `${PLATFORM_LABEL[pl]} ${sum == null ? "—" : compact(sum)}`).join(" · ")}</p>
         </div>
-        <div className={tile}><p className="text-xs text-neutral-500">Avg views / post</p><p className="text-2xl font-semibold">{withViews.length ? compact(Math.round(totalViews / withViews.length)) : "—"}</p></div>
-        <div className={tile}><p className="text-xs text-neutral-500">Scheduled next 7 days</p><p className="text-2xl font-semibold">{upcoming ?? 0}</p></div>
+        <div className="border-t-2 border-ink p-4 md:border-t-0 md:border-r-2"><p className="pg-meta mb-2">Avg views / post</p><p className={big}>{withViews.length ? compact(Math.round(totalViews / withViews.length)) : "—"}</p></div>
+        <div className="border-t-2 border-ink bg-ink p-4 text-paper md:border-t-0"><p className="mb-2 text-[9px] font-bold uppercase tracking-[.2em] text-paper/70">Scheduled · next 7 days</p><p className={big}>{upcoming ?? 0}</p></div>
       </div>
 
-      <section className={tile}>
-        <h2 className="mb-1 text-sm font-semibold">Total views over time</h2>
-        <p className="mb-3 text-xs text-neutral-500">Cumulative views across all posts, per platform, as of each day ({tz.replace("_", " ")}). Updated every 6 hours.</p>
+      <section className="pg-panel">
+        <h2 className="pg-h2 mb-1">Total views over time</h2>
+        <p className="mb-3 text-xs text-ink/60">Cumulative views across all posts, per platform, as of each day ({tz.replace("_", " ")}). Updated every 6 hours.</p>
         {chartPlatforms.length ? (
           <>
             <ViewsChart data={points} platforms={chartPlatforms} />
             <details className="mt-3 text-xs">
-              <summary className="cursor-pointer text-neutral-600">Show data table</summary>
-              <table className="mt-2 w-full max-w-md text-right">
-                <thead className="text-neutral-500"><tr><th className="text-left">Day</th>{chartPlatforms.map((pl) => <th key={pl}>{PLATFORM_LABEL[pl]}</th>)}</tr></thead>
-                <tbody>{points.map((p) => <tr key={p.day} className="border-t"><td className="text-left">{p.day}</td>{chartPlatforms.map((pl) => <td key={pl}>{p[pl] == null ? "—" : fmt(p[pl]!)}</td>)}</tr>)}</tbody>
+              <summary className="pg-meta cursor-pointer">Show data table</summary>
+              <table className="pg-table mt-2 max-w-md text-right">
+                <thead><tr><th className="text-left">Day</th>{chartPlatforms.map((pl) => <th key={pl}>{PLATFORM_LABEL[pl]}</th>)}</tr></thead>
+                <tbody>{points.map((p) => <tr key={p.day}><td className="text-left">{p.day}</td>{chartPlatforms.map((pl) => <td key={pl}>{p[pl] == null ? "—" : fmt(p[pl]!)}</td>)}</tr>)}</tbody>
               </table>
             </details>
           </>
         ) : (
-          <p className="py-10 text-center text-sm text-neutral-500">No view data yet. Views appear a few hours after the first post is published.</p>
+          <p className="py-12 text-center"><span className="pg-statement block text-ink/60">No views yet<span className="text-brand">.</span></span><span className="mt-2 block text-xs text-ink/55">They show up a few hours after the first post goes out.</span></p>
         )}
       </section>
 
       <RankTable title={`Top ${Math.min(10, top.length) || 10}`} rows={top} tz={tz} empty={posts.length ? "No views reported yet for posts in this range." : "Nothing published in this range."} />
       {bottom.length > 0 && <RankTable title="Bottom 10" rows={bottom} tz={tz} empty="" />}
-      {noViews > 0 && <p className="text-xs text-neutral-500">{noViews} published post{noViews > 1 ? "s" : ""} in this range have no views reported yet and aren&apos;t ranked.</p>}
+      {noViews > 0 && <p className="text-xs text-ink/55">{noViews} published post{noViews > 1 ? "s" : ""} in this range have no views reported yet and aren&apos;t ranked.</p>}
     </div>
   );
 }
 
 function RankTable({ title, rows, tz, empty }: { title: string; rows: PostRow[]; tz: string; empty: string }) {
   return (
-    <section className="rounded border bg-white p-4">
-      <h2 className="mb-2 text-sm font-semibold">{title}</h2>
-      {!rows.length ? <p className="text-sm text-neutral-500">{empty}</p> : (
-        <table className="w-full text-sm">
-          <thead className="text-xs text-neutral-500">
+    <section className="pg-panel">
+      <h2 className="pg-h2 mb-3">{title}</h2>
+      {!rows.length ? <p className="text-sm text-ink/55">{empty}</p> : (
+        <table className="pg-table">
+          <thead>
             <tr className="text-left"><th>Post</th><th>Published</th>{PLATFORMS.map((p) => <th key={p} className="text-right">{PLATFORM_LABEL[p]}</th>)}<th className="text-right">Total</th><th className="pl-4">Keyword</th><th>IG trial</th></tr>
           </thead>
           <tbody>
             {rows.map((p) => (
-              <tr key={p.id} className="border-t">
-                <td className="py-1.5"><Link href={`/posts/${p.id}`} className="underline">{p.title || "(untitled)"}</Link>{p.status === "failed" && <span className="ml-1 text-xs text-red-700">partly failed</span>}</td>
-                <td className="text-neutral-600">{formatInZone(p.scheduled_at, tz, false)}</td>
+              <tr key={p.id}>
+                <td><Link href={`/posts/${p.id}`} className="font-bold underline">{p.title || "(untitled)"}</Link>{p.status === "failed" && <span className="pg-tag pg-tag-red ml-2">partly failed</span>}</td>
+                <td className="text-ink/60">{formatInZone(p.scheduled_at, tz, false)}</td>
                 {PLATFORMS.map((pl) => (
                   <td key={pl} className="text-right tabular-nums">{!p.platforms.includes(pl) ? "" : p.views?.[pl] == null ? "—" : fmt(p.views[pl]!)}</td>
                 ))}
-                <td className="text-right font-medium tabular-nums">{fmt(total(p.views)!)}</td>
+                <td className="text-right font-slogan text-base tabular-nums">{fmt(total(p.views)!)}</td>
                 <td className="pl-4">{p.manychat_keyword ?? ""}</td>
                 <td>{p.ig_trial ? "yes" : ""}</td>
               </tr>

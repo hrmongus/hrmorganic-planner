@@ -83,14 +83,14 @@ export function VideoUpload({ onUploaded }: { onUploaded: (v: UploadedVideo) => 
         accept=".mp4,.mov,video/mp4,video/quicktime"
         disabled={progress !== null && progress < 100}
         onChange={(e) => e.target.files?.[0] && start(e.target.files[0])}
-        className="text-sm"
+        className="text-xs file:mr-3 file:border-2 file:border-ink file:bg-paper-2 file:px-3 file:py-1.5 file:text-[10px] file:font-bold file:uppercase file:tracking-[.14em]"
       />
       {progress !== null && (
         <div className="flex items-center gap-3">
-          <div className="h-2 w-64 overflow-hidden rounded bg-neutral-200">
-            <div className="h-full bg-black transition-all" style={{ width: `${progress}%` }} />
+          <div className="h-2 w-48 overflow-hidden bg-desk">
+            <div className="h-full bg-brand transition-all" style={{ width: `${progress}%` }} />
           </div>
-          <span className="text-sm tabular-nums">{progress}%</span>
+          <span className="font-slogan text-sm tabular-nums">{progress}%</span>
           {progress < 100 && (
             <button type="button" className="text-sm underline" onClick={() => { uploadRef.current?.abort(); setProgress(null); }}>
               Cancel

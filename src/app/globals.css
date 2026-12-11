@@ -1,1 +1,132 @@
 @import "tailwindcss";
+
+/*
+ * Propagandistan design system, adapted for a tool UI.
+ * Three inks on paper: red #D8301F, ink #141210, paper #F1E9D6 (+ cobalt / orange accents).
+ * Never pure white or pure black. Radius 0. No shadows. Anton shouts, Unbounded speaks, Space Grotesk explains.
+ * The overrides below remap Tailwind's white/black/neutral/red/amber/sky/emerald so every screen stays on-palette.
+ */
+@theme {
+  --font-sans: var(--font-grotesk), system-ui, sans-serif;
+  --font-slogan: var(--font-anton), Impact, sans-serif;
+  --font-statement: var(--font-unbounded), sans-serif;
+
+  --color-paper: #f1e9d6;
+  --color-paper-2: #f7f1e3;
+  --color-desk: #e4dccb;
+  --color-ink: #141210;
+  --color-brand: #d8301f;
+  --color-cobalt: #1f4eb0;
+  --color-spark: #f0842b;
+
+  --color-white: #f7f1e3;
+  --color-black: #141210;
+
+  --color-neutral-50: #ece4d2;
+  --color-neutral-100: #e4dccb;
+  --color-neutral-200: #d6ccb6;
+  --color-neutral-300: #bdb29b;
+  --color-neutral-400: #8d8576;
+  --color-neutral-500: #645d54;
+  --color-neutral-600: #4b4640;
+  --color-neutral-700: #35312d;
+  --color-neutral-800: #24211e;
+  --color-neutral-900: #141210;
+
+  --color-red-50: #f6dcd3;
+  --color-red-100: #f0c9bd;
+  --color-red-400: #e0533f;
+  --color-red-700: #b8261a;
+  --color-red-800: #9a1f14;
+
+  --color-amber-50: #f8e2c8;
+  --color-amber-400: #f0842b;
+  --color-amber-700: #9e4f0c;
+  --color-amber-800: #84410a;
+
+  --color-sky-50: #dde4f2;
+  --color-sky-300: #1f4eb0;
+
+  --color-emerald-50: #e4dccb;
+  --color-emerald-300: #141210;
+
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+
+  --shadow-sm: none;
+  --shadow: none;
+  --shadow-md: none;
+}
+
+@layer base {
+  html { background: var(--color-desk); }
+  body {
+    color: var(--color-ink);
+    font-weight: 500;
+    background: var(--color-desk);
+  }
+  /* Print grain over the whole UI, very light (the system's texture layer, toned down for a tool). */
+  body::after {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 60; opacity: .12; mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  ::selection { background: var(--color-brand); color: var(--color-paper); }
+  input, textarea, select { font-weight: 500; }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+  a { text-underline-offset: 3px; }
+  button:not(:disabled), a { cursor: pointer; }
+  /* Hover/press per the system: dim to .85, nudge 1px on press. */
+  button:not(:disabled):hover, .pg-btn:hover { opacity: .85; }
+  button:not(:disabled):active, .pg-btn:active { transform: translateY(1px); }
+}
+
+@layer components {
+  /* Headline: Anton, uppercase, tight. */
+  .pg-h1 { font-family: var(--font-slogan); text-transform: uppercase; font-size: 2.25rem; line-height: .92; letter-spacing: .01em; text-wrap: balance; }
+  .pg-h2 { font-family: var(--font-slogan); text-transform: uppercase; font-size: 1.25rem; line-height: 1; letter-spacing: .02em; }
+  .pg-statement { font-family: var(--font-statement); font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
+  /* Meta label: small, bold, uppercase, tracked .2em. */
+  .pg-meta { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .2em; line-height: 1.2; color: rgb(20 18 16 / .6); }
+
+  .pg-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+    border: 2px solid var(--color-ink); background: var(--color-paper-2); color: var(--color-ink);
+    padding: .45rem .9rem; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .14em; line-height: 1.2;
+    white-space: nowrap;
+  }
+  .pg-btn:disabled { opacity: .35; cursor: not-allowed; }
+  .pg-btn-primary { background: var(--color-brand); border-color: var(--color-brand); color: var(--color-paper); }
+  .pg-btn-ink, .pg-btn[aria-pressed="true"] { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
+  .pg-btn-danger { background: transparent; border-color: var(--color-brand); color: var(--color-brand); }
+  .pg-btn-sm { padding: .3rem .6rem; font-size: 10px; }
+
+  .pg-input {
+    border: 2px solid var(--color-ink); background: var(--color-paper-2); color: var(--color-ink);
+    padding: .5rem .75rem; font-size: .9rem; width: 100%;
+  }
+  .pg-input:disabled { opacity: .55; }
+  .pg-input::placeholder { color: rgb(20 18 16 / .45); }
+  .pg-label { display: flex; flex-direction: column; gap: .4rem; }
+
+  /* Panels: paper frame, square, 2px ink border, no shadow. */
+  .pg-panel { background: var(--color-paper); border: 2px solid var(--color-ink); padding: 1rem; }
+
+  /* Tag: solid rectangle, uppercase, tracked. */
+  .pg-tag { display: inline-block; padding: .15rem .4rem; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .16em; line-height: 1.2; background: var(--color-ink); color: var(--color-paper); }
+  .pg-tag-red { background: var(--color-brand); }
+  .pg-tag-cobalt { background: var(--color-cobalt); }
+  .pg-tag-outline { background: transparent; color: var(--color-ink); box-shadow: inset 0 0 0 1.5px var(--color-ink); }
+
+  /* Tables: 3px ink rule under the header, light rows. */
+  .pg-table { width: 100%; text-align: left; font-size: .875rem; }
+  .pg-table thead th { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .18em; color: rgb(20 18 16 / .6); padding: 0 .5rem .5rem 0; border-bottom: 3px solid var(--color-ink); }
+  .pg-table tbody td { padding: .55rem .5rem .55rem 0; border-bottom: 1px solid rgb(20 18 16 / .15); }
+
+  /* The red disc (the only circle in the system). */
+  .pg-disc { display: inline-block; width: .8rem; height: .8rem; border-radius: 9999px; background: var(--color-brand); flex-shrink: 0; }
+}

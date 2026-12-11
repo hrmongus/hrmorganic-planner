@@ -117,148 +117,170 @@ export function PostEditor({ post, keywords, tz, homeTz, mode }: { post: EditorP
   }
 
   const toggle = (p: Platform) => setPlatforms((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));
-  const btn = "rounded border px-4 py-2 text-sm disabled:opacity-40";
-  const primary = "rounded bg-black px-4 py-2 text-sm text-white disabled:opacity-40";
 
   return (
-    <div className="flex max-w-2xl flex-col gap-5">
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <p className="pg-meta mb-1">{post.id ? "Post" : "New post"}</p>
+          <h1 className="pg-h1">{title.trim() || "Untitled"}<span className="text-brand">.</span></h1>
+        </div>
+        <span className={`pg-tag ml-1 ${s === "failed" ? "pg-tag-red" : s === "scheduled" ? "pg-tag-cobalt" : s === "posted" ? "" : "pg-tag-outline"}`}>{s}</span>
+        {mode === "private" && <span className="pg-tag pg-tag-cobalt">Private test mode</span>}
+      </div>
+
       {mode === "private" && (
-        <p className="rounded bg-sky-50 p-3 text-sm">
-          <b>Private test mode:</b> TikTok posts as “only me”, YouTube as private, Instagram is disabled. Set <code>UPLOADPOST_MODE=public</code> in Vercel to go live.
+        <p className="border-l-[6px] border-cobalt bg-sky-50 p-3 text-sm">
+          <b>Private test mode:</b> TikTok posts as “only me”, YouTube as private, Instagram is off. Set <code>UPLOADPOST_MODE=public</code> in Vercel to go live.
         </p>
       )}
 
       {!draft && (
-        <section className="rounded border bg-white p-3 text-sm">
-          <p>
-            <b className="capitalize">{s}</b>
-            {post.scheduled_at && <> · {formatInZone(post.scheduled_at, tz)}{homeTz && ` (${timeInZone(post.scheduled_at, homeTz)} ${homeTz.split("/").pop()})`}</>}
-            {up.state && up.state !== "done" && <span className="text-neutral-500"> · {up.state}</span>}
+        <section className="border-2 border-ink bg-paper p-4 text-sm">
+          <p className="flex flex-wrap items-baseline gap-x-2">
+            <span className="pg-h2">{s}</span>
+            {post.scheduled_at && <span className="font-bold">{formatInZone(post.scheduled_at, tz)}{homeTz && <span className="font-medium text-ink/60"> · {timeInZone(post.scheduled_at, homeTz)} {homeTz.split("/").pop()}</span>}</span>}
+            {up.state && up.state !== "done" && <span className="pg-meta">{up.state}</span>}
           </p>
           {uncertain && (
-            <p className="mt-2 text-amber-800">
+            <p className="mt-2 border-l-[6px] border-brand bg-red-50 p-2 text-red-800">
               Scheduling result is uncertain ({up.error}). Check the Upload-Post dashboard. If the post isn&apos;t there, click “Mark as not scheduled”. If it is there, don&apos;t schedule it again.
             </p>
           )}
-          {post.platforms.map((p) => {
-            const r = up.results?.[p];
-            if (!r) return null;
-            return (
-              <p key={p} className={r.success === false ? "text-red-700" : ""}>
-                {PLATFORM_LABEL[p]}: {r.success === true ? "✓ posted" : r.success === false ? "✕ failed" : "…"}
-                {r.url && <> · <a href={r.url} target="_blank" rel="noreferrer" className="underline">open</a></>}
-                {r.message && r.success === false && <> · {r.message}</>}
-                {p === "tt" && r.success && !r.postId && <span className="text-neutral-500"> · TikTok ID pending moderation (up to 24 h)</span>}
-              </p>
-            );
-          })}
+          <div className="mt-2 flex flex-col gap-1">
+            {post.platforms.map((p) => {
+              const r = up.results?.[p];
+              if (!r) return null;
+              return (
+                <p key={p} className={r.success === false ? "text-red-700" : ""}>
+                  <b>{PLATFORM_LABEL[p]}</b> {r.success === true ? "· posted" : r.success === false ? "· failed" : "· publishing…"}
+                  {r.url && <> · <a href={r.url} target="_blank" rel="noreferrer" className="underline">open →</a></>}
+                  {r.message && r.success === false && <> · {r.message}</>}
+                  {p === "tt" && r.success && !r.postId && <span className="text-ink/60"> · TikTok ID pending moderation (up to 24 h)</span>}
+                </p>
+              );
+            })}
+          </div>
         </section>
       )}
-      {draft && up.error && <p className="rounded bg-red-50 p-3 text-sm text-red-800">Last scheduling attempt failed: {up.error}</p>}
+      {draft && up.error && <p className="border-l-[6px] border-brand bg-red-50 p-3 text-sm text-red-800">Last scheduling attempt failed: {up.error}</p>}
 
-      <section className="flex flex-col gap-2">
-        <label className="text-sm font-medium">Video</label>
-        {video ? (
-          <div className="flex items-start gap-4">
-            <video src={video.url} controls className="h-64 rounded bg-black" />
-            <div className="text-sm text-neutral-600">
-              <p>{(video.sizeBytes / 1024 / 1024).toFixed(1)} MB</p>
-              {video.width && <p>{video.width}×{video.height}</p>}
-              {video.durationS && <p>{video.durationS.toFixed(1)} s</p>}
-              {mediaEditable && <button type="button" className="mt-2 underline" onClick={() => { setVideo(null); setVideoChanged(true); }}>Replace</button>}
-            </div>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        {/* Left: words */}
+        <div className="flex flex-col gap-5">
+          <label className="pg-label">
+            <span className="flex justify-between"><span className="pg-meta">Title · YouTube</span><span className={`pg-meta ${title.length > 100 ? "text-brand" : ""}`}>{title.length}/100</span></span>
+            <input value={title} onChange={(e) => setTitle(e.target.value)} disabled={!textEditable} className="pg-input text-base font-bold" placeholder="What's the video called?" />
+          </label>
+
+          <label className="pg-label">
+            <span className="flex justify-between"><span className="pg-meta">Caption · IG + TikTok caption, YouTube description</span><span className={`pg-meta ${caption.length > 2200 ? "text-brand" : ""}`}>{caption.length}/2200</span></span>
+            <textarea value={caption} onChange={(e) => setCaption(e.target.value)} disabled={!textEditable} rows={10} className="pg-input leading-relaxed" placeholder="Hook first. Comment KEYWORD for the guide." />
+          </label>
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <label className="pg-label">
+              <span className="pg-meta">ManyChat keyword</span>
+              <select value={keyword} onChange={(e) => setKeyword(e.target.value)} disabled={!textEditable} className="pg-input">
+                <option value="">None</option>
+                {keywords.map((k) => <option key={k} value={k}>{k}</option>)}
+              </select>
+            </label>
+            <label className="pg-label">
+              <span className="pg-meta">Notes</span>
+              <input value={notes} onChange={(e) => setNotes(e.target.value)} disabled={!textEditable} className="pg-input" placeholder="Internal only" />
+            </label>
           </div>
-        ) : (
-          <VideoUpload onUploaded={(v) => { setVideo(v); setVideoChanged(true); }} />
-        )}
-      </section>
+        </div>
 
-      <label className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">Title <span className="font-normal text-neutral-500">(YouTube title, max 100)</span></span>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} disabled={!textEditable} className="rounded border px-3 py-2" />
-      </label>
+        {/* Right: media, where, when, checks, actions */}
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-20">
+          <section className="pg-panel flex flex-col gap-3">
+            <span className="pg-meta">Video</span>
+            {video ? (
+              <div className="flex items-start gap-3">
+                <video src={video.url} controls className="h-56 bg-ink" />
+                <div className="flex flex-col gap-1 text-xs font-bold">
+                  <span>{(video.sizeBytes / 1024 / 1024).toFixed(1)} MB</span>
+                  {video.width && <span>{video.width}×{video.height}</span>}
+                  {video.durationS && <span>{video.durationS.toFixed(1)} s</span>}
+                  {mediaEditable && <button type="button" className="mt-2 text-left text-[10px] uppercase tracking-[.16em] underline" onClick={() => { setVideo(null); setVideoChanged(true); }}>Replace</button>}
+                </div>
+              </div>
+            ) : (
+              <VideoUpload onUploaded={(v) => { setVideo(v); setVideoChanged(true); }} />
+            )}
+          </section>
 
-      <label className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">Caption <span className="font-normal text-neutral-500">(IG + TikTok caption, YouTube description) · {caption.length}/2200</span></span>
-        <textarea value={caption} onChange={(e) => setCaption(e.target.value)} disabled={!textEditable} rows={6} className="rounded border px-3 py-2" />
-      </label>
+          <section className="pg-panel flex flex-col gap-3">
+            <span className="pg-meta">Platforms</span>
+            <div className="flex gap-1.5">
+              {PLATFORMS.map((p) => (
+                <button key={p} type="button" disabled={!mediaEditable} aria-pressed={platforms.includes(p)} onClick={() => toggle(p)} className="pg-btn pg-btn-sm flex-1">
+                  {PLATFORM_LABEL[p]}
+                </button>
+              ))}
+            </div>
+            {scheduled && <span className="text-xs text-ink/60">Unschedule to change video or platforms.</span>}
+            {platforms.includes("ig") && (
+              <div className="flex flex-col gap-2 border-t border-ink/15 pt-3 text-sm">
+                <label className="flex items-center gap-2 font-bold">
+                  <input type="checkbox" checked={igTrial} onChange={(e) => setIgTrial(e.target.checked)} disabled={!textEditable} className="h-4 w-4 accent-[#d8301f]" /> Instagram trial reel
+                </label>
+                {igTrial && (
+                  <select value={grad} onChange={(e) => setGrad(e.target.value as typeof grad)} disabled={!textEditable} className="pg-input text-sm">
+                    <option value="SS_PERFORMANCE">Auto-share to followers if it performs</option>
+                    <option value="MANUAL">Don&apos;t share to followers (I decide)</option>
+                  </select>
+                )}
+              </div>
+            )}
+          </section>
 
-      <fieldset className="flex gap-4 text-sm" disabled={!mediaEditable}>
-        {PLATFORMS.map((p) => (
-          <label key={p} className="flex items-center gap-1.5">
-            <input type="checkbox" checked={platforms.includes(p)} onChange={() => toggle(p)} /> {PLATFORM_LABEL[p]}
-          </label>
-        ))}
-        {scheduled && <span className="text-neutral-500">Unschedule to change video or platforms.</span>}
-      </fieldset>
+          <section className="pg-panel flex flex-col gap-2">
+            <span className="pg-meta">When · {tz.split("/").pop()?.replace("_", " ")} time</span>
+            <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} disabled={!textEditable} className="pg-input" />
+            {whenUtc && homeTz && <span className="text-xs font-bold text-ink/60">= {timeInZone(whenUtc, homeTz)} {homeTz.split("/").pop()}</span>}
+          </section>
 
-      {platforms.includes("ig") && (
-        <div className="flex items-center gap-3 text-sm">
-          <label className="flex items-center gap-1.5">
-            <input type="checkbox" checked={igTrial} onChange={(e) => setIgTrial(e.target.checked)} disabled={!textEditable} /> Instagram trial reel
-          </label>
-          {igTrial && (
-            <select value={grad} onChange={(e) => setGrad(e.target.value as typeof grad)} disabled={!textEditable} className="rounded border px-2 py-1">
-              <option value="SS_PERFORMANCE">Auto-share to followers if it performs</option>
-              <option value="MANUAL">Don&apos;t share to followers (I decide)</option>
-            </select>
+          {textEditable && issues.length > 0 && (
+            <ul className="flex flex-col gap-1.5 text-sm">
+              {issues.map((i, n) => (
+                <li key={n} className={`border-l-[6px] p-2 ${i.level === "error" ? "border-brand bg-red-50 text-red-800" : "border-spark bg-amber-50 text-amber-800"}`}>{i.msg}</li>
+              ))}
+            </ul>
           )}
-        </div>
-      )}
+          {igBlocked && draft && <p className="border-l-[6px] border-spark bg-amber-50 p-2 text-sm text-amber-800">Private test mode: untick Instagram to schedule.</p>}
+          {error && <p className="border-l-[6px] border-brand bg-red-50 p-2 text-sm text-red-800">{error}</p>}
 
-      <label className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">Time ({tz.split("/").pop()?.replace("_", " ")})</span>
-        <div className="flex items-center gap-3">
-          <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} disabled={!textEditable} className="rounded border px-3 py-2" />
-          {whenUtc && homeTz && <span className="text-neutral-500">= {timeInZone(whenUtc, homeTz)} {homeTz.split("/").pop()}</span>}
-        </div>
-      </label>
-
-      <label className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">ManyChat keyword</span>
-        <select value={keyword} onChange={(e) => setKeyword(e.target.value)} disabled={!textEditable} className="w-48 rounded border px-2 py-1.5">
-          <option value="">—</option>
-          {keywords.map((k) => <option key={k} value={k}>{k}</option>)}
-        </select>
-      </label>
-
-      <label className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">Notes</span>
-        <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} disabled={!textEditable} className="rounded border px-3 py-2" />
-      </label>
-
-      {textEditable && issues.length > 0 && (
-        <ul className="flex flex-col gap-1 text-sm">
-          {issues.map((i, n) => <li key={n} className={i.level === "error" ? "text-red-700" : "text-amber-700"}>{i.level === "error" ? "✕" : "⚠"} {i.msg}</li>)}
-          </ul>
-      )}
-      {igBlocked && draft && <p className="text-sm text-amber-700">⚠ Private test mode: untick Instagram to schedule.</p>}
-      {error && <p className="text-sm text-red-700">{error}</p>}
-
-      <div className="flex flex-wrap gap-3">
-        {draft && (
-          <>
-            <button type="button" disabled={pending} onClick={() => act(() => savePostAction(input("idea"), post.id), "list")} className={btn}>Save as idea</button>
-            <button type="button" disabled={pending || !video || hardError} onClick={() => act(() => savePostAction(input("ready"), post.id), "list")} className={btn}>Save as ready</button>
-            <button type="button" disabled={pending || !video || hardError || !whenUtc || igBlocked || !platforms.length} onClick={() => schedule(false)} className={primary}>Schedule</button>
-            <button type="button" disabled={pending || !video || hardError || igBlocked || !platforms.length} onClick={() => schedule(true)} className="text-sm text-red-700 underline disabled:opacity-40">Publish now…</button>
-          </>
-        )}
-        {scheduled && textEditable && <button type="button" disabled={pending || hardError} onClick={saveScheduled} className={primary}>Save changes</button>}
-        {scheduled && !tooLate && up.state !== "publishing" && !uncertain && (
-          <button type="button" disabled={pending} onClick={() => confirm("Cancel the schedule at Upload-Post and move this back to ready?") && act(() => unscheduleAction(post.id!))} className={btn}>Unschedule</button>
-        )}
-        {uncertain && <button type="button" disabled={pending} onClick={() => confirm("Only do this if the post is NOT in the Upload-Post dashboard. Continue?") && act(() => markNotScheduledAction(post.id!))} className={btn}>Mark as not scheduled</button>}
-        {(scheduled || s === "failed") && !uncertain && <button type="button" disabled={pending} onClick={() => act(() => refreshStatusAction(post.id!))} className={btn}>Refresh status</button>}
-        {s === "failed" && <button type="button" disabled={pending} onClick={() => confirm("Retry the failed platforms now?") && act(() => retryAction(post.id!))} className={primary}>Retry failed platforms</button>}
-        {post.id && draft && (
-          <button type="button" disabled={pending} className="ml-auto text-sm text-red-700 underline"
-            onClick={() => confirm("Delete this post and its video?") && startTransition(() => deletePostAction(post.id!))}>
-            Delete
-          </button>
-        )}
+          <div className="flex flex-col gap-2">
+            {draft && (
+              <>
+                <button type="button" disabled={pending || !video || hardError || !whenUtc || igBlocked || !platforms.length} onClick={() => schedule(false)} className="pg-btn pg-btn-primary py-3 text-xs">Schedule →</button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" disabled={pending} onClick={() => act(() => savePostAction(input("idea"), post.id), "list")} className="pg-btn">Save as idea</button>
+                  <button type="button" disabled={pending || !video || hardError} onClick={() => act(() => savePostAction(input("ready"), post.id), "list")} className="pg-btn">Save as ready</button>
+                </div>
+                <button type="button" disabled={pending || !video || hardError || igBlocked || !platforms.length} onClick={() => schedule(true)} className="pg-btn pg-btn-danger">Publish now…</button>
+              </>
+            )}
+            {scheduled && textEditable && <button type="button" disabled={pending || hardError} onClick={saveScheduled} className="pg-btn pg-btn-primary py-3 text-xs">Save changes</button>}
+            {scheduled && !tooLate && up.state !== "publishing" && !uncertain && (
+              <button type="button" disabled={pending} onClick={() => confirm("Cancel the schedule at Upload-Post and move this back to ready?") && act(() => unscheduleAction(post.id!))} className="pg-btn">Unschedule</button>
+            )}
+            {uncertain && <button type="button" disabled={pending} onClick={() => confirm("Only do this if the post is NOT in the Upload-Post dashboard. Continue?") && act(() => markNotScheduledAction(post.id!))} className="pg-btn">Mark as not scheduled</button>}
+            {(scheduled || s === "failed") && !uncertain && <button type="button" disabled={pending} onClick={() => act(() => refreshStatusAction(post.id!))} className="pg-btn">Refresh status</button>}
+            {s === "failed" && <button type="button" disabled={pending} onClick={() => confirm("Retry the failed platforms now?") && act(() => retryAction(post.id!))} className="pg-btn pg-btn-primary">Retry failed platforms</button>}
+            {pending && <p className="pg-meta text-center">Working…</p>}
+            {post.id && draft && (
+              <button type="button" disabled={pending} className="mt-2 self-start text-[10px] font-bold uppercase tracking-[.16em] text-brand underline"
+                onClick={() => confirm("Delete this post and its video?") && startTransition(() => deletePostAction(post.id!))}>
+                Delete post
+              </button>
+            )}
+          </div>
+        </aside>
       </div>
-      {pending && <p className="text-sm text-neutral-500">Working…</p>}
     </div>
   );
 }

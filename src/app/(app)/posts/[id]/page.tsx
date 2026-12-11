@@ -20,7 +20,6 @@ export default async function EditPostPage({ params }: { params: Promise<{ id: s
   if (!post) notFound();
   return (
     <>
-      <h1 className="mb-4 text-xl font-semibold">Edit post</h1>
       <PostEditor post={post as unknown as EditorPost} keywords={(kw ?? []).map((k) => k.keyword)} tz={env.timezone()} homeTz={env.homeTimezone()} mode={postingMode()} />
     </>
   );
