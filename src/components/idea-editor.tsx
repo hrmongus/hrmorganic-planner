@@ -18,6 +18,26 @@ const isImage = (type: string, name: string) => type.startsWith("image/") || /\.
 /** Module-level so React's purity lint doesn't see it as render work. */
 const pasteName = (ext: string) => `paste-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}.${ext}`;
 
+const isVideo = (type: string, name: string) => type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(name);
+const kind = (f: StoredFile) => (isImage(f.type, f.name) ? "IMG" : isVideo(f.type, f.name) ? "VID" : "FILE");
+
+/** Pixel position of the caret inside a textarea (mirror-div technique), relative to the textarea's box. */
+function caretXY(el: HTMLTextAreaElement, pos: number) {
+  const cs = getComputedStyle(el);
+  const div = document.createElement("div");
+  for (const p of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "boxSizing", "tabSize"] as const)
+    div.style[p] = cs[p];
+  Object.assign(div.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre-wrap", overflowWrap: "break-word", width: `${el.offsetWidth}px`, top: "0", left: "-9999px" });
+  div.textContent = el.value.slice(0, pos);
+  const mark = document.createElement("span");
+  mark.textContent = "\u200b";
+  div.appendChild(mark);
+  document.body.appendChild(div);
+  const out = { x: mark.offsetLeft, y: mark.offsetTop + mark.offsetHeight - el.scrollTop };
+  div.remove();
+  return out;
+}
+
 function uniqueName(name: string, taken: Set<string>) {
   if (!taken.has(name)) return name;
   const dot = name.lastIndexOf(".");
@@ -41,6 +61,31 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const first = useRef(true);
   const taken = useRef(new Set<string>());
+  // @-mention: start = index of "@", q = text typed after it, i = highlighted row.
+  const [mention, setMention] = useState<{ start: number; q: string; i: number; x: number; y: number } | null>(null);
+  const matches = mention ? files.filter((f) => f.name.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8) : [];
+
+  function detectMention(el: HTMLTextAreaElement) {
+    const pos = el.selectionStart;
+    const m = /(^|[\s(])@([^\s@()\[\]]*)$/.exec(el.value.slice(0, pos));
+    if (!m || el.selectionEnd !== pos) return setMention(null);
+    const start = pos - m[2].length - 1;
+    const c = caretXY(el, start);
+    const x = Math.max(0, Math.min(c.x, el.offsetWidth - 330)), y = c.y;
+    setMention((cur) => ({ start, q: m[2], i: cur && cur.start === start ? cur.i : 0, x, y }));
+  }
+
+  function pickMention(f: StoredFile) {
+    const el = textRef.current;
+    if (!el || !mention) return;
+    const tag = `[@${f.name}](assets/${encodeURI(f.name)})`;
+    const end = mention.start + 1 + mention.q.length;
+    const nextBody = `${body.slice(0, mention.start)}${tag} ${body.slice(end)}`;
+    setBody(nextBody);
+    setMention(null);
+    const caret = mention.start + tag.length + 1;
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret, caret); });
+  }
 
   const loadFiles = useCallback(async () => {
     const { data, error: e } = await supabase.storage.from(IDEA_BUCKET).list(idea.id, { limit: 1000, sortBy: { column: "name", order: "asc" } });
@@ -195,7 +240,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
           <div className="flex items-center gap-1">
             <button type="button" onClick={() => setPreview(false)} aria-pressed={!preview} className="pg-btn pg-btn-sm">Write</button>
             <button type="button" onClick={() => setPreview(true)} aria-pressed={preview} className="pg-btn pg-btn-sm">Preview</button>
-            <span className="pg-meta ml-auto">Paste or drop images and files into the text · Markdown</span>
+            <span className="pg-meta ml-auto">Type @ to tag a file · Paste or drop files · Markdown</span>
           </div>
           {preview ? (
             <div className="min-h-[32rem] border-2 border-ink bg-paper-2 p-6 leading-relaxed [&_a]:text-brand [&_a]:underline [&_h1]:font-slogan [&_h1]:text-3xl [&_h1]:uppercase [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:border-b-[3px] [&_h2]:border-ink [&_h2]:pb-1 [&_h2]:font-slogan [&_h2]:text-xl [&_h2]:uppercase [&_h3]:mt-4 [&_h3]:font-bold [&_img]:my-3 [&_img]:max-h-[28rem] [&_img]:border-2 [&_img]:border-ink [&_li]:ml-5 [&_li]:list-disc [&_ol>li]:list-decimal [&_p]:my-2 [&_blockquote]:border-l-[6px] [&_blockquote]:border-brand [&_blockquote]:pl-3 [&_code]:bg-desk [&_code]:px-1">
@@ -208,8 +253,18 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
                     return resolved ? <img src={resolved} alt={alt ?? ""} /> : <span className="text-brand">[missing {s}]</span>;
                   },
                   a: ({ href, children }) => {
-                    const h = href?.startsWith("assets/") ? urls[href.slice(7)] : href;
-                    return <a href={h} target="_blank" rel="noreferrer">{children}</a>;
+                    if (href?.startsWith("assets/")) {
+                      const file = decodeURI(href.slice(7));
+                      const f = files.find((x) => x.name === file);
+                      // Tagged asset: ink chip; videos/images open the signed file in a new tab.
+                      return (
+                        <a href={urls[file]} target="_blank" rel="noreferrer" title={file}
+                          className={`mx-0.5 inline-flex items-baseline gap-1 border-2 px-1.5 py-px text-xs font-bold !no-underline ${f ? "border-ink bg-ink !text-paper" : "border-brand border-dashed !text-brand"}`}>
+                          <span className="text-[8px] tracking-[.14em] opacity-70">{f ? kind(f) : "MISSING"}</span>{children}
+                        </a>
+                      );
+                    }
+                    return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
                   },
                 }}
               >
@@ -217,10 +272,28 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
               </ReactMarkdown>
             </div>
           ) : (
+            <div className="relative">
             <textarea
               ref={textRef}
               value={body}
-              onChange={(e) => setBody(e.target.value)}
+              onChange={(e) => { setBody(e.target.value); detectMention(e.target); }}
+              onClick={(e) => detectMention(e.currentTarget)}
+              onBlur={() => setTimeout(() => setMention(null), 120)}
+              onScroll={() => setMention(null)}
+              onKeyDown={(e) => {
+                if (!mention || !matches.length) { if (e.key === "Escape") setMention(null); return; }
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  const d = e.key === "ArrowDown" ? 1 : -1;
+                  setMention({ ...mention, i: (mention.i + d + matches.length) % matches.length });
+                } else if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  pickMention(matches[Math.min(mention.i, matches.length - 1)]);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setMention(null);
+                }
+              }}
               onPaste={(e) => {
                 const list = Array.from(e.clipboardData.files);
                 if (list.length) { e.preventDefault(); void insertFiles(list); }
@@ -231,6 +304,31 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
               }}
               className="pg-input min-h-[32rem] p-5 font-mono text-sm leading-relaxed"
             />
+            {mention && (
+              <div role="listbox" className="absolute z-20 w-80 max-w-[calc(100%-1rem)] border-2 border-ink bg-paper-2"
+                style={{ left: mention.x, top: mention.y + 4 }}>
+                <p className="border-b-2 border-ink bg-ink px-2 py-1 text-[9px] font-bold uppercase tracking-[.2em] text-paper">
+                  Tag a file{mention.q && ` · “${mention.q}”`}
+                </p>
+                {matches.length ? matches.map((f, n) => (
+                  <button key={f.name} type="button" role="option" aria-selected={n === mention.i}
+                    onMouseDown={(e) => { e.preventDefault(); pickMention(f); }}
+                    onMouseEnter={() => setMention({ ...mention, i: n })}
+                    className={`flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs ${n === mention.i ? "bg-brand text-paper" : ""}`}>
+                    {isImage(f.type, f.name) && urls[f.name]
+                      // eslint-disable-next-line @next/next/no-img-element
+                      ? <img src={urls[f.name]} alt="" className="h-7 w-7 shrink-0 border border-ink object-cover" />
+                      : <span className={`flex h-7 w-7 shrink-0 items-center justify-center border text-[8px] font-bold tracking-[.1em] ${n === mention.i ? "border-paper" : "border-ink"}`}>{kind(f)}</span>}
+                    <span className="min-w-0 flex-1 truncate font-bold">{f.name}</span>
+                    <span className="tabular-nums opacity-60">{mb(f.size)} MB</span>
+                  </button>
+                )) : (
+                  <p className="px-2 py-2 text-xs text-ink/60">{files.length ? "No file matches." : "No files yet. Add some in the Files panel →"}</p>
+                )}
+                <p className="border-t border-ink/20 px-2 py-1 text-[9px] font-bold uppercase tracking-[.14em] text-ink/45">↑↓ choose · Enter tag · Esc close</p>
+              </div>
+            )}
+            </div>
           )}
         </section>
 
