@@ -111,7 +111,7 @@ First live test, only after your go: one TikTok `SELF_ONLY` + YouTube `private` 
 
 ## 6. Video ideas board (added 2026-12-10)
 - Table `ideas` (name, status, markdown body) + private bucket `idea-files` (`<idea_id>/<file>`), migration `20261210000000_ideas.sql`.
-- Statuses: Idea → Draft → Script draft → Script approved → Recorded → For editing → Draft edit → Approved.
+- Statuses: Idea → Draft → Script approved → Recorded → For editing → Draft edit → Approved.
 - `/ideas`: board (column per status) or list. Detail: name, status dropdown + "next" button, autosaved markdown body
   (new ideas start with Idea / Script / Notes headings), paste/drop images or files into the text (uploaded, linked as
   `assets/<file>`), file panel (TUS, ≤5 GB), preview.

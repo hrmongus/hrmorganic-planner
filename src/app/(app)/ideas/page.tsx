@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth/user";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { IDEA_LABEL, IDEA_STATUSES, type IdeaStatus } from "@/lib/ideas";
+import { IDEA_LABEL, IDEA_STATUSES, normStatus, type IdeaStatus } from "@/lib/ideas";
 import { createIdeaAction } from "./actions";
 
 type Row = { id: string; name: string; status: IdeaStatus; updated_at: string; profiles: { name: string } | { name: string }[] | null };
@@ -14,14 +14,14 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
   const view = sp.view === "list" ? "list" : "board";
   const { data, error } = await createAdminClient()
     .from("ideas").select("id, name, status, updated_at, profiles!ideas_created_by_fkey(name)").order("updated_at", { ascending: false });
-  const ideas = (data ?? []) as Row[];
+  const ideas = ((data ?? []) as Row[]).map((i) => ({ ...i, status: normStatus(i.status) }));
   const by = (r: Row) => (Array.isArray(r.profiles) ? r.profiles[0]?.name : r.profiles?.name) ?? "";
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-4">
         <div>
           <p className="pg-meta mb-1">{ideas.length} in the pipeline</p>
-          <h1 className="pg-h1">Video ideas<span className="text-brand">.</span></h1>
+          <h1 className="pg-h1">Content<span className="text-brand">.</span></h1>
         </div>
         <form action={createIdeaAction} className="flex gap-0">
           <input name="name" required placeholder="New idea, name it…" className="pg-input w-72 border-r-0" />

@@ -1,19 +1,21 @@
 // Shared (client + server) definitions for the video ideas board.
 export const IDEA_STATUSES = [
-  "idea", "draft", "script_draft", "script_approved", "recorded", "for_editing", "draft_edit", "approved",
+  "idea", "draft", "script_approved", "recorded", "for_editing", "draft_edit", "approved",
 ] as const;
 export type IdeaStatus = (typeof IDEA_STATUSES)[number];
 
 export const IDEA_LABEL: Record<IdeaStatus, string> = {
   idea: "Idea",
   draft: "Draft",
-  script_draft: "Script draft",
   script_approved: "Script approved",
   recorded: "Recorded",
   for_editing: "For editing",
   draft_edit: "Draft edit",
   approved: "Approved",
 };
+
+/** Old rows saved as "script_draft" (removed status) read as "draft" until the migration rewrites them. */
+export const normStatus = (s: string): IdeaStatus => ((IDEA_STATUSES as readonly string[]).includes(s) ? (s as IdeaStatus) : "draft");
 
 export const IDEA_BUCKET = "idea-files";
 export const IDEA_TEMPLATE = "## Idea\n\n\n## Script\n\n\n## Notes\n";

@@ -302,7 +302,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3">
-        <Link href="/ideas" className="pg-meta hover:text-brand">← Video ideas</Link>
+        <Link href="/ideas" className="pg-meta hover:text-brand">← Content</Link>
         <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Idea name"
           className="w-full border-0 border-b-[3px] border-ink bg-transparent pb-1 font-slogan text-4xl uppercase leading-none outline-none focus:border-brand" />
         {/* Status as a numbered strip: click any step; current = red, done = ink. */}
