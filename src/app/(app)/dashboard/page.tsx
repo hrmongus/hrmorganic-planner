@@ -132,7 +132,7 @@ function RankTable({ title, rows, tz, empty }: { title: string; rows: PostRow[];
     <section className="pg-panel">
       <h2 className="pg-h2 mb-3">{title}</h2>
       {!rows.length ? <p className="text-sm text-ink/55">{empty}</p> : (
-        <table className="pg-table">
+        <div className="overflow-x-auto"><table className="pg-table min-w-[40rem]">
           <thead>
             <tr className="text-left"><th>Post</th><th>Published</th>{PLATFORMS.map((p) => <th key={p} className="text-right">{PLATFORM_LABEL[p]}</th>)}<th className="text-right">Total</th><th className="pl-4">Keyword</th><th>IG trial</th></tr>
           </thead>
@@ -150,7 +150,7 @@ function RankTable({ title, rows, tz, empty }: { title: string; rows: PostRow[];
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </section>
   );

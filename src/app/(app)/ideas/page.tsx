@@ -23,8 +23,8 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
           <p className="pg-meta mb-1">{ideas.length} in the pipeline</p>
           <h1 className="pg-h1">Content<span className="text-brand">.</span></h1>
         </div>
-        <form action={createIdeaAction} className="flex gap-0">
-          <input name="name" required placeholder="New idea, name it…" className="pg-input w-72 border-r-0" />
+        <form action={createIdeaAction} className="flex w-full gap-0 sm:w-auto">
+          <input name="name" required placeholder="New idea, name it…" className="pg-input min-w-0 flex-1 border-r-0 sm:w-72 sm:flex-none" />
           <button className="pg-btn pg-btn-primary">+ Add</button>
         </form>
         <div className="ml-auto flex gap-1">

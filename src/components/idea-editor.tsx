@@ -110,7 +110,7 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag }: {
         <div className="flex items-center gap-2 border-t-2 border-ink px-3 py-2">
           {onTag && <button type="button" onClick={() => onTag(f)} className="pg-btn pg-btn-sm">@ Tag in text</button>}
           {url && <a href={url} download={f.name} className="pg-btn pg-btn-sm">Download ↓</a>}
-          <span className="pg-meta ml-auto">Esc close · ← → browse</span>
+          <span className="pg-meta ml-auto hidden sm:inline">Esc close · ← → browse</span>
         </div>
       </div>
     </div>
@@ -388,8 +388,8 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3">
         <Link href="/ideas" className="pg-meta hover:text-brand">← Content</Link>
-        <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Idea name"
-          className="w-full border-0 border-b-[3px] border-ink bg-transparent pb-1 font-slogan text-4xl uppercase leading-none outline-none focus:border-brand" />
+        <input data-big value={name} onChange={(e) => setName(e.target.value)} aria-label="Idea name"
+          className="w-full border-0 border-b-[3px] border-ink bg-transparent pb-1 font-slogan text-2xl uppercase leading-none outline-none focus:border-brand sm:text-4xl" />
         {/* Status as a numbered strip: click any step; current = red, done = ink. */}
         <div className="flex flex-wrap items-center gap-1">
           {IDEA_STATUSES.map((s, n) => (
@@ -403,15 +403,16 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
         </div>
       </div>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section className="flex flex-col gap-2">
           <div className="flex items-center gap-1">
             <button type="button" onClick={() => setPreview(false)} aria-pressed={!preview} className="pg-btn pg-btn-sm">Write</button>
             <button type="button" onClick={() => setPreview(true)} aria-pressed={preview} className="pg-btn pg-btn-sm">Preview</button>
-            <span className="pg-meta ml-auto">Type @ to tag a file · Paste or drop files · Markdown</span>
+            <span className="pg-meta ml-auto hidden sm:inline">Type @ to tag a file · Paste or drop files · Markdown</span>
+            <span className="pg-meta ml-auto sm:hidden">Type @ to tag a file</span>
           </div>
           {preview ? (
-            <div className="min-h-[32rem] border-2 border-ink bg-paper-2 p-6 leading-relaxed [&_a]:text-brand [&_a]:underline [&_h1]:font-slogan [&_h1]:text-3xl [&_h1]:uppercase [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:border-b-[3px] [&_h2]:border-ink [&_h2]:pb-1 [&_h2]:font-slogan [&_h2]:text-xl [&_h2]:uppercase [&_h3]:mt-4 [&_h3]:font-bold [&_img]:my-3 [&_img]:max-h-[28rem] [&_img]:border-2 [&_img]:border-ink [&_li]:ml-5 [&_li]:list-disc [&_ol>li]:list-decimal [&_p]:my-2 [&_blockquote]:border-l-[6px] [&_blockquote]:border-brand [&_blockquote]:pl-3 [&_code]:bg-desk [&_code]:px-1">
+            <div className="min-h-[18rem] border-2 border-ink bg-paper-2 p-4 md:min-h-[32rem] md:p-6 leading-relaxed [&_a]:text-brand [&_a]:underline [&_h1]:font-slogan [&_h1]:text-3xl [&_h1]:uppercase [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:border-b-[3px] [&_h2]:border-ink [&_h2]:pb-1 [&_h2]:font-slogan [&_h2]:text-xl [&_h2]:uppercase [&_h3]:mt-4 [&_h3]:font-bold [&_img]:my-3 [&_img]:max-h-[28rem] [&_img]:border-2 [&_img]:border-ink [&_li]:ml-5 [&_li]:list-disc [&_ol>li]:list-decimal [&_p]:my-2 [&_blockquote]:border-l-[6px] [&_blockquote]:border-brand [&_blockquote]:pl-3 [&_code]:bg-desk [&_code]:px-1">
               <ReactMarkdown
                 components={{
                   img: ({ src, alt }) => {
@@ -471,7 +472,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
                 const list = Array.from(e.dataTransfer.files);
                 if (list.length) { e.preventDefault(); void insertFiles(list); }
               }}
-              className="pg-input min-h-[32rem] p-5 font-mono text-sm leading-relaxed"
+              className="pg-input min-h-[18rem] p-4 font-mono text-sm leading-relaxed md:min-h-[32rem] md:p-5"
             />
             {mention && (
               <div role="listbox" className="absolute z-20 w-80 max-w-[calc(100%-1rem)] border-2 border-ink bg-paper-2"

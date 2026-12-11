@@ -71,11 +71,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const href = (v: string, d: string) => `/?view=${v}&date=${d}`;
   const month = anchor.slice(0, 7);
   return (
-    <div className="flex gap-6">
+    <div className="flex flex-col gap-6 lg:flex-row">
       <div className="min-w-0 flex-1">
         <div className="mb-4 flex flex-wrap items-end gap-3">
           <div className="mr-2">
-            <p className="pg-meta mb-1">{tz.replace("_", " ")} time · hover a post for {homeTz.split("/").pop()}</p>
+            <p className="pg-meta mb-1">{tz.replace("_", " ")} time<span className="hidden md:inline"> · hover a post for {homeTz.split("/").pop()}</span></p>
             <h1 className="pg-h1">{label(view, anchor)}</h1>
           </div>
           <div className="flex gap-1">
@@ -90,19 +90,23 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <Link href="/posts/new" className="pg-btn pg-btn-primary">+ New post</Link>
         </div>
 
-        <div className="grid grid-cols-7 border-2 border-ink bg-paper">
+        {/* Phone: days stacked as an agenda. md+: 7-column grid. */}
+        <div className="grid grid-cols-1 border-2 border-ink bg-paper md:grid-cols-7">
           {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
-            <div key={d} className="border-b-[3px] border-ink px-2 py-1.5 text-[10px] font-bold uppercase tracking-[.2em] text-ink/60">{d}</div>
+            <div key={d} className="hidden border-b-[3px] border-ink px-2 py-1.5 text-[10px] font-bold uppercase tracking-[.2em] text-ink/60 md:block">{d}</div>
           ))}
           {days.map((d, i) => {
             const posts = byDay.get(d) ?? [];
             const dim = view === "month" && d.slice(0, 7) !== month;
             const isToday = d === today;
             return (
-              <div key={d} className={`group flex flex-col gap-1 p-1.5 ${i % 7 ? "border-l border-ink/15" : ""} ${i >= 7 ? "border-t border-ink/15" : ""} ${view === "week" ? "min-h-[28rem]" : "min-h-32"} ${dim ? "bg-desk/60" : ""}`}>
+              <div key={d} className={`group flex-col gap-1 p-2 md:p-1.5 ${dim ? "hidden bg-desk/60 md:flex" : "flex"} ${i ? "border-t border-ink/15" : ""} ${i % 7 ? "md:border-l" : ""} ${i < 7 ? "md:border-t-0" : ""} ${view === "week" ? "md:min-h-[28rem]" : "md:min-h-32"}`}>
                 <div className="flex items-center justify-between">
-                  <span className={`font-slogan text-lg leading-none ${isToday ? "bg-brand px-1.5 py-0.5 text-paper" : dim ? "text-ink/35" : ""}`}>{Number(d.slice(8))}</span>
-                  {d >= today && <Link href={`/posts/new?date=${d}`} className="invisible text-[9px] font-bold uppercase tracking-[.16em] text-ink/50 hover:text-brand group-hover:visible">+ Add</Link>}
+                  <span className="flex items-baseline gap-2">
+                    <span className={`font-slogan text-lg leading-none ${isToday ? "bg-brand px-1.5 py-0.5 text-paper" : dim ? "text-ink/35" : ""}`}>{Number(d.slice(8))}</span>
+                    <span className="text-[10px] font-bold uppercase tracking-[.2em] text-ink/50 md:hidden">{new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}</span>
+                  </span>
+                  {d >= today && <Link href={`/posts/new?date=${d}`} className="px-1 py-1 text-[10px] font-bold uppercase tracking-[.16em] text-ink/50 hover:text-brand md:invisible md:py-0 md:text-[9px] md:group-hover:visible">+ Add</Link>}
                 </div>
                 {posts.map((p) => <Chip key={p.id} p={p} tz={tz} homeTz={homeTz} />)}
               </div>
@@ -118,7 +122,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         </div>
       </div>
 
-      <aside className="w-64 shrink-0">
+      <aside className="w-full shrink-0 lg:w-64">
         <div className="mb-3 flex items-baseline justify-between border-b-[3px] border-ink pb-1.5">
           <h2 className="pg-h2">Backlog</h2>
           <span className="font-slogan text-lg text-brand">{backlog?.length ?? 0}</span>

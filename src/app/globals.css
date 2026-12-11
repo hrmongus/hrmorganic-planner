@@ -136,3 +136,8 @@
   0% { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
 }
+
+/* Phones: iOS Safari zooms into any field under 16px on focus. Keep fields at 16px there. */
+@media (max-width: 767px) {
+  input:not([data-big]), textarea, select { font-size: 16px !important; }
+}

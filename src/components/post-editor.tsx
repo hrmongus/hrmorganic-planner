@@ -259,7 +259,7 @@ export function PostEditor({ post, keywords, tz, homeTz, mode, idea = null }: { 
         </nav>
       )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         {/* Left: words */}
         <div className="flex flex-col gap-5">
           {textEditable && (
@@ -273,7 +273,7 @@ export function PostEditor({ post, keywords, tz, homeTz, mode, idea = null }: { 
               <div className="flex flex-col gap-2 p-3">
                 <div className="flex gap-0">
                   <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Optional: anything specific for this one (e.g. shorter, mention the free template)"
-                    className="pg-input border-r-0 text-sm" onKeyDown={(e) => { if (e.key === "Enter" && gen === "idle") { e.preventDefault(); void generate(); } }} />
+                    className="pg-input min-w-0 border-r-0 text-sm" onKeyDown={(e) => { if (e.key === "Enter" && gen === "idle") { e.preventDefault(); void generate(); } }} />
                   <button type="button" onClick={() => void generate()} disabled={gen === "working"} className="pg-btn pg-btn-primary shrink-0">
                     {gen === "working" ? "Writing…" : title || caption ? "Rewrite ↻" : "Write it →"}
                   </button>
