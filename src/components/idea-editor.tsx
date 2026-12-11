@@ -9,6 +9,7 @@ import { startUpload, uploads } from "@/lib/upload-store";
 import { IDEA_BUCKET, IDEA_LABEL, IDEA_STATUSES, nextStatus, safeFileName, slug, versionFileName, versionLabel, versionOf, type IdeaVersion, type IdeaStatus } from "@/lib/ideas";
 import { addFeedbackAction, deleteFeedbackAction, deleteIdeaAction, schedulePostsFromIdeaAction, updateIdeaAction, type Feedback } from "@/app/(app)/ideas/actions";
 
+type Field = "body" | "fb" | "pop";
 type Idea = { id: string; name: string; status: IdeaStatus; body: string; updated_at: string };
 type StoredFile = { name: string; size: number; type: string };
 
@@ -61,41 +62,25 @@ function Thumb({ f, url, size = "h-10 w-10" }: { f: StoredFile; url?: string; si
 }
 
 /** Pop-up preview. Esc / backdrop closes, ← → steps through files. */
-/** Feedback box under a draft/final version in the pop-up. Keyed by file, so it clears when you browse. */
-function VersionFeedback({ f, onSend }: { f: StoredFile; onSend: (f: StoredFile, text: string) => Promise<boolean> }) {
-  const [text, setText] = useState("");
-  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
-  async function send() {
-    if (!text.trim() || state === "sending") return;
-    setState("sending");
-    const ok = await onSend(f, text);
-    setState(ok ? "sent" : "idle");
-    if (ok) setText("");
-  }
-  return (
-    <div className="flex flex-col gap-2 border-t-2 border-ink p-3">
-      <label className="pg-meta" htmlFor="ver-fb">Feedback on this version</label>
-      <textarea id="ver-fb" value={text} rows={3} placeholder="What to change…"
-        onChange={(e) => { setText(e.target.value); if (state === "sent") setState("idle"); }}
-        onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}
-        className="pg-input w-full p-2 text-sm" />
-      <div className="flex items-center gap-2">
-        {state === "sent" && <span className="text-xs font-bold text-brand">Sent ✓ it&apos;s in the Feedback tab</span>}
-        <button type="button" onClick={() => void send()} disabled={!text.trim() || state === "sending"} className="pg-btn pg-btn-primary pg-btn-sm ml-auto">{state === "sending" ? "Sending…" : "Send feedback"}</button>
-      </div>
-    </div>
-  );
-}
+/** 75 -> "1:15", 3725 -> "1:02:05". */
+const clock = (t: number) => {
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = String(Math.floor(t % 60)).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+};
+const enc = (n: string) => encodeURI(n);
+/** The "[@file](assets/file)" a pop-up note starts with; redundant under that version's heading. */
+const leadTag = (file: string) => new RegExp(`^\\[@[^\\]]*\\]\\(assets/${enc(file).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)\\s*`);
 
-function Lightbox({ files, urls, index, onIndex, onClose, onTag, onFeedback }: {
+function Lightbox({ files, urls, index, onIndex, onClose, onTag, videoRef, start, footer }: {
   files: StoredFile[]; urls: Record<string, string>; index: number;
   onIndex: (i: number) => void; onClose: () => void; onTag?: (f: StoredFile) => void;
-  onFeedback?: (f: StoredFile, text: string) => Promise<boolean>;
+  videoRef?: React.Ref<HTMLVideoElement>; start?: number; footer?: React.ReactNode;
 }) {
   const f = files[index];
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement | null)?.closest?.("textarea, input");
+      if (e.defaultPrevented) return; // e.g. Esc that closed the @ list
       if (e.key === "Escape") onClose();
       else if (typing) return;
       else if (e.key === "ArrowRight") onIndex((index + 1) % files.length);
@@ -124,7 +109,7 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag, onFeedback }: {
               // eslint-disable-next-line @next/next/no-img-element
               <img src={url} alt={f.name} className="max-h-[72vh] max-w-full border-2 border-ink object-contain" />
             ) : k === "VID" ? (
-              <video key={url} src={url} controls autoPlay playsInline className="max-h-[72vh] max-w-full border-2 border-ink bg-ink" />
+              <video key={url} ref={videoRef} src={url} controls autoPlay playsInline onLoadedMetadata={(e) => { if (start) e.currentTarget.currentTime = start; }} className="max-h-[60vh] max-w-full border-2 border-ink bg-ink" />
             ) : /\.pdf$/i.test(f.name) ? (
               <iframe src={url} title={f.name} className="h-[72vh] w-full border-2 border-ink bg-paper" />
             ) : (
@@ -140,7 +125,7 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag, onFeedback }: {
           {url && <a href={url} download={f.name} className="pg-btn pg-btn-sm">Download ↓</a>}
           <span className="pg-meta ml-auto hidden sm:inline">Esc close · ← → browse</span>
         </div>
-        {ver && onFeedback && <VersionFeedback key={f.name} f={f} onSend={onFeedback} />}
+        {footer}
       </div>
     </div>
   );
@@ -158,6 +143,11 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const fbRef = useRef<HTMLTextAreaElement>(null);
+  const popRef = useRef<HTMLTextAreaElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [popText, setPopText] = useState("");
+  const [popState, setPopState] = useState<"idle" | "sending" | "sent">("idle");
+  const [seek, setSeek] = useState<number | undefined>();
   const [files, setFiles] = useState<StoredFile[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const allUploads = useSyncExternalStore(uploads.subscribe, uploads.get, uploads.getServer);
@@ -170,7 +160,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
   const first = useRef(true);
   const taken = useRef(new Set<string>());
   const [viewing, setViewing] = useState<number | null>(null);
-  const openFile = (name: string) => { const i = files.findIndex((x) => x.name === name); if (i >= 0) setViewing(i); };
+  const openFile = (name: string, t?: number) => { const i = files.findIndex((x) => x.name === name); if (i >= 0) { setSeek(t); setViewing(i); } };
 
   /** Insert an @tag for a file at the cursor (from the pop-up). */
   function tagFile(f: StoredFile) {
@@ -182,10 +172,16 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
     setViewing(null);
   }
   // @-mention: start = index of "@", q = text typed after it, i = highlighted row.
-  const [mention, setMention] = useState<{ target: "body" | "fb"; start: number; q: string; i: number; x: number; y: number } | null>(null);
+  const [mention, setMention] = useState<{ target: Field; start: number; q: string; i: number; x: number; y: number } | null>(null);
   const matches = mention ? files.filter((f) => f.name.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8) : [];
 
-  function detectMention(el: HTMLTextAreaElement, target: "body" | "fb" = "body") {
+  /** Close the @ list after blur, unless focus came straight back (e.g. after clicking ⏱). */
+  const closeMentionSoon = (e: React.FocusEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    setTimeout(() => { if (document.activeElement !== el) setMention(null); }, 120);
+  };
+
+  function detectMention(el: HTMLTextAreaElement, target: Field = "body") {
     const pos = el.selectionStart;
     const m = /(^|[\s(])@([^\s@()\[\]]*)$/.exec(el.value.slice(0, pos));
     if (!m || el.selectionEnd !== pos) return setMention(null);
@@ -195,14 +191,17 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
     setMention((cur) => ({ target, start, q: m[2], i: cur && cur.start === start && cur.target === target ? cur.i : 0, x, y }));
   }
 
+  // The three text boxes that take @tags: script, feedback tab, feedback in the pop-up.
+  const fields = { body: [textRef, body, setBody], fb: [fbRef, draft, setDraft], pop: [popRef, popText, setPopText] } as const;
+
   function pickMention(f: StoredFile) {
-    const fb = mention?.target === "fb";
-    const el = fb ? fbRef.current : textRef.current;
-    if (!el || !mention) return;
-    const text = fb ? draft : body;
+    if (!mention) return;
+    const [ref, text, setText] = fields[mention.target];
+    const el = ref.current;
+    if (!el) return;
     const tag = `[@${f.name}](assets/${encodeURI(f.name)})`;
     const end = mention.start + 1 + mention.q.length;
-    (fb ? setDraft : setBody)(`${text.slice(0, mention.start)}${tag} ${text.slice(end)}`);
+    setText(`${text.slice(0, mention.start)}${tag} ${text.slice(end)}`);
     setMention(null);
     const caret = mention.start + tag.length + 1;
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret, caret); });
@@ -297,6 +296,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
 
     async function* entries() {
       yield { name: `${folder}/idea.md`, input: md };
+      if (thread.length) yield { name: `${folder}/feedback.md`, input: feedbackMarkdown() };
       for (const [i, f] of files.entries()) {
         setExporting(`${f.name} (${i + 1}/${files.length})`);
         const url = signed?.[i]?.signedUrl;
@@ -448,7 +448,70 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
   }
 
   /** From the pop-up: the version's tag on top, the note as a plain block underneath. */
-  const versionFeedback = (f: StoredFile, text: string) => postNote(`[@${f.name}](assets/${encodeURI(f.name)})\n\n${text.trim()}`);
+  async function sendPop(f: StoredFile) {
+    if (!popText.trim() || popState === "sending") return;
+    setPopState("sending");
+    const ok = await postNote(`[@${f.name}](assets/${enc(f.name)})\n\n${popText.trim()}`);
+    setPopState(ok ? "sent" : "idle");
+    if (ok) setPopText("");
+  }
+
+  /** Pause the video and drop its current moment into the note, as a link that reopens the video there. */
+  function insertTimestamp(f: StoredFile) {
+    const v = videoRef.current;
+    if (!v) return;
+    v.pause();
+    const t = Math.floor(v.currentTime);
+    const el = popRef.current;
+    const at = el?.selectionStart ?? popText.length;
+    const tag = `[⏱${clock(t)}](assets/${enc(f.name)}#t=${t}) `;
+    setPopText((x) => `${x.slice(0, at)}${tag}${x.slice(at)}`);
+    setPopState("idle");
+    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + tag.length, at + tag.length); });
+  }
+
+  /** Which version a note is about: the first draft/final file it tags. "" = general. */
+  const versionKey = (text: string) => {
+    for (const m of text.matchAll(/\]\(assets\/([^)#\s]+)/g)) { const n = decodeURI(m[1]); if (versionOf(n)) return n; }
+    return "";
+  };
+  const groups = (() => {
+    const map = new Map<string, Feedback[]>();
+    for (const f of thread) { const k = versionKey(f.body); map.set(k, [...(map.get(k) ?? []), f]); }
+    const rank = (k: string) => { const v = versionOf(k); return v ? (v.kind === "final" ? 0 : 1000) - v.n : 1e6; };
+    return [...map.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
+  })();
+
+  /** Plain markdown for Claude Code: grouped by version, tags as file paths, timestamps as [m:ss]. */
+  function feedbackMarkdown() {
+    const stamp = (iso: string) => iso.slice(0, 16).replace("T", " ");
+    const clean = (text: string, file: string) => text
+      .replace(leadTag(file), "")
+      .replace(/\[⏱([^\]]+)\]\(assets\/([^)#]+)#t=\d+\)/g, (_, t: string, n: string) => (decodeURI(n) === file ? `[${t}]` : `[${decodeURI(n)} ${t}]`))
+      .replace(/!?\[@?[^\]]*\]\(assets\/([^)]+)\)/g, (_, n: string) => `\`assets/${decodeURI(n)}\``)
+      .trim();
+    const out = [
+      `# Feedback: ${name}`, "",
+      `Exported ${stamp(new Date().toISOString())} UTC · status: ${IDEA_LABEL[status]}.`,
+      "Videos are in this idea's ZIP export under assets/ with the same names. [m:ss] = moment in that section's video.", "",
+    ];
+    for (const [file, notes] of groups) {
+      const v = versionOf(file);
+      out.push(v ? `## ${versionLabel(v)} · assets/${file}` : "## General", "");
+      for (const n of notes) {
+        out.push(`- **${n.author ?? "Someone"}** · ${stamp(n.created_at)}`);
+        out.push(...clean(n.body, file).split("\n").map((l) => `  ${l}`), "");
+      }
+    }
+    return out.join("\n");
+  }
+
+  function exportFeedback() {
+    const blob = new Blob([feedbackMarkdown()], { type: "text/markdown" });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${slug(name)}-feedback.md` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
 
   async function removeFeedback(id: string) {
     if (!confirm("Delete this note?")) return;
@@ -467,8 +530,16 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
                   },
                   a: ({ href, children }) => {
                     if (href?.startsWith("assets/")) {
-                      const file = decodeURI(href.slice(7));
+                      const [path, frag] = href.slice(7).split("#");
+                      const file = decodeURI(path);
                       const f = files.find((x) => x.name === file);
+                      const t = /^t=(\d+)/.exec(frag ?? "")?.[1];
+                      if (t) return (
+                        <button type="button" onClick={() => f && openFile(file, Number(t))} title={f ? `Play ${file} from ${clock(Number(t))}` : `${file} was deleted`}
+                          className="mx-0.5 inline-flex items-center border-2 border-cobalt bg-cobalt px-1.5 py-px align-middle text-xs font-bold tabular-nums text-paper hover:opacity-85">
+                          {children}
+                        </button>
+                      );
                       // Tagged asset: ink chip; videos/images open the signed file in a new tab.
                       return (
                         <button type="button" onClick={() => f && openFile(file)} title={f ? `Preview ${file}` : `${file} was deleted`}
@@ -507,8 +578,16 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
   const feedbackView = (
     <div className="flex flex-col border-2 border-ink bg-paper-2">
       <div className="flex min-h-[12rem] flex-col gap-3 p-3 md:min-h-[24rem] md:p-4">
-        {thread.length === 0 && <p className="py-10 text-center text-sm text-ink/50">No feedback yet. Leave a note on the script or an edit — type @ to point at a file or version.</p>}
-        {thread.map((f) => (
+        {thread.length === 0 ? <p className="py-10 text-center text-sm text-ink/50">No feedback yet. Leave a note here, or open a draft/final version and write under the video.</p>
+          : <div className="flex items-center gap-2"><span className="pg-meta flex-1">By version</span><button type="button" onClick={exportFeedback} className="pg-btn pg-btn-ink pg-btn-sm" title="One .md file for Claude Code, grouped by version, with timestamps">Export ↓</button></div>}
+        {groups.map(([file, notes]) => (
+          <section key={file || "general"} className="flex flex-col gap-2">
+            <h3 className="flex items-center gap-2 border-b-2 border-ink pb-1">
+              <span className="font-slogan text-lg uppercase">{versionOf(file) ? versionLabel(versionOf(file)!) : "General"}</span>
+              {file && <span className="min-w-0 flex-1 truncate text-xs text-ink/55">{versionOf(file)!.base}</span>}
+              {file && files.some((x) => x.name === file) && <button type="button" onClick={() => openFile(file)} className="pg-btn pg-btn-sm ml-auto">▶ Open</button>}
+            </h3>
+        {notes.map((f) => (
           <article key={f.id} className={`max-w-[92%] border-2 border-ink p-2.5 ${f.mine ? "self-end bg-paper" : "self-start bg-desk"}`}>
             <header className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.14em]">
               <span className={f.mine ? "text-brand" : "text-cobalt"}>{f.author ?? "Someone"}</span>
@@ -516,9 +595,11 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
               {f.mine && <button type="button" onClick={() => removeFeedback(f.id)} aria-label="Delete note" className="ml-auto text-ink/40 hover:text-brand">✕</button>}
             </header>
             <div className="break-words text-sm leading-relaxed [&_a]:text-brand [&_a]:underline [&_img]:my-2 [&_img]:max-h-60 [&_img]:border-2 [&_img]:border-ink [&_li]:ml-5 [&_li]:list-disc [&_p]:my-1">
-              <ReactMarkdown components={md}>{f.body}</ReactMarkdown>
+              <ReactMarkdown components={md}>{(file ? f.body.replace(leadTag(file), "") : f.body).replace(/\n/g, "  \n")}</ReactMarkdown>
             </div>
           </article>
+        ))}
+          </section>
         ))}
       </div>
       <div className="relative border-t-2 border-ink p-2">
@@ -529,7 +610,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
           placeholder="Your feedback… (@ to tag a file)"
           onChange={(e) => { setDraft(e.target.value); detectMention(e.target, "fb"); }}
           onClick={(e) => detectMention(e.currentTarget, "fb")}
-          onBlur={() => setTimeout(() => setMention(null), 120)}
+          onBlur={closeMentionSoon}
           onKeyDown={(e) => {
             if (mentionKey(e)) return;
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void sendFeedback(); }
@@ -541,6 +622,30 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
           <span className="pg-meta hidden sm:inline">Ctrl/⌘ + Enter to send</span>
           <button type="button" onClick={() => void sendFeedback()} disabled={!draft.trim() || sending} className="pg-btn pg-btn-primary pg-btn-sm ml-auto">{sending ? "Sending…" : "Send"}</button>
         </div>
+      </div>
+    </div>
+  );
+
+  const viewed = viewing !== null ? files[viewing] : undefined;
+  const popFooter = viewed && versionOf(viewed.name) && (
+    <div className="flex flex-col gap-2 border-t-2 border-ink p-3">
+      <label className="pg-meta" htmlFor="pop-fb">Feedback on this version</label>
+      <div className="relative">
+        <textarea id="pop-fb" ref={popRef} value={popText} rows={3} placeholder="What to change… (@ tags a file or visual, ⏱ adds the moment)"
+          onChange={(e) => { setPopText(e.target.value); setPopState("idle"); detectMention(e.target, "pop"); }}
+          onClick={(e) => detectMention(e.currentTarget, "pop")}
+          onBlur={closeMentionSoon}
+          onKeyDown={(e) => {
+            if (mentionKey(e)) return;
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void sendPop(viewed); }
+          }}
+          className="pg-input w-full p-2 text-sm" />
+        {mention?.target === "pop" && mentionBox}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {kind(viewed) === "VID" && <button type="button" onClick={() => insertTimestamp(viewed)} className="pg-btn pg-btn-sm" title="Pause and insert the current moment">⏱ Timestamp</button>}
+        {popState === "sent" && <span className="text-xs font-bold text-brand">Sent ✓ it&apos;s in the Feedback tab</span>}
+        <button type="button" onClick={() => void sendPop(viewed)} disabled={!popText.trim() || popState === "sending"} className="pg-btn pg-btn-primary pg-btn-sm ml-auto">{popState === "sending" ? "Sending…" : "Send feedback"}</button>
       </div>
     </div>
   );
@@ -579,7 +684,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
               value={body}
               onChange={(e) => { setBody(e.target.value); detectMention(e.target); }}
               onClick={(e) => detectMention(e.currentTarget)}
-              onBlur={() => setTimeout(() => setMention(null), 120)}
+              onBlur={closeMentionSoon}
               onScroll={() => setMention(null)}
               onKeyDown={mentionKey}
               onPaste={(e) => {
@@ -663,7 +768,8 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
       {showFinals && versionRow("final", "Final edits", "Pick or drop several at once. One post per final version when you schedule.", finals)}
 
       {viewing !== null && files[viewing] && (
-        <Lightbox files={files} urls={urls} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onTag={tagFile} onFeedback={versionFeedback} />
+        <Lightbox files={files} urls={urls} index={viewing} onIndex={(i) => { setSeek(undefined); setViewing(i); }} onClose={() => setViewing(null)} onTag={tagFile}
+          videoRef={videoRef} start={seek} footer={popFooter} />
       )}
     </div>
   );
