@@ -62,14 +62,43 @@ function Thumb({ f, url, size = "h-10 w-10" }: { f: StoredFile; url?: string; si
 }
 
 /** Pop-up preview. Esc / backdrop closes, ← → steps through files. */
-function Lightbox({ files, urls, index, onIndex, onClose, onTag }: {
+/** Feedback box under a draft/final version in the pop-up. Keyed by file, so it clears when you browse. */
+function VersionFeedback({ f, onSend }: { f: StoredFile; onSend: (f: StoredFile, text: string) => Promise<boolean> }) {
+  const [text, setText] = useState("");
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  async function send() {
+    if (!text.trim() || state === "sending") return;
+    setState("sending");
+    const ok = await onSend(f, text);
+    setState(ok ? "sent" : "idle");
+    if (ok) setText("");
+  }
+  return (
+    <div className="flex flex-col gap-2 border-t-2 border-ink p-3">
+      <label className="pg-meta" htmlFor="ver-fb">Feedback on this version</label>
+      <textarea id="ver-fb" value={text} rows={3} placeholder="What to change…"
+        onChange={(e) => { setText(e.target.value); if (state === "sent") setState("idle"); }}
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}
+        className="pg-input w-full p-2 text-sm" />
+      <div className="flex items-center gap-2">
+        {state === "sent" && <span className="text-xs font-bold text-brand">Sent ✓ it&apos;s in the Feedback tab</span>}
+        <button type="button" onClick={() => void send()} disabled={!text.trim() || state === "sending"} className="pg-btn pg-btn-primary pg-btn-sm ml-auto">{state === "sending" ? "Sending…" : "Send feedback"}</button>
+      </div>
+    </div>
+  );
+}
+
+function Lightbox({ files, urls, index, onIndex, onClose, onTag, onFeedback }: {
   files: StoredFile[]; urls: Record<string, string>; index: number;
   onIndex: (i: number) => void; onClose: () => void; onTag?: (f: StoredFile) => void;
+  onFeedback?: (f: StoredFile, text: string) => Promise<boolean>;
 }) {
   const f = files[index];
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement | null)?.closest?.("textarea, input");
       if (e.key === "Escape") onClose();
+      else if (typing) return;
       else if (e.key === "ArrowRight") onIndex((index + 1) % files.length);
       else if (e.key === "ArrowLeft") onIndex((index - 1 + files.length) % files.length);
     };
@@ -83,7 +112,7 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag }: {
   return (
     <div role="dialog" aria-modal="true" aria-label={f.name} onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 p-4">
-      <div onClick={(e) => e.stopPropagation()} className="flex max-h-full w-full max-w-4xl flex-col border-2 border-ink bg-paper-2">
+      <div onClick={(e) => e.stopPropagation()} className="flex max-h-full w-full max-w-4xl flex-col overflow-y-auto border-2 border-ink bg-paper-2">
         <div className="flex items-center gap-2 border-b-2 border-ink bg-ink px-3 py-2 text-paper">
           <span className="text-[9px] font-bold tracking-[.16em] opacity-70">{ver ? versionLabel(ver).toUpperCase() : k}</span>
           <span className="min-w-0 flex-1 truncate text-sm font-bold" title={f.name}>{f.name}</span>
@@ -112,6 +141,7 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag }: {
           {url && <a href={url} download={f.name} className="pg-btn pg-btn-sm">Download ↓</a>}
           <span className="pg-meta ml-auto hidden sm:inline">Esc close · ← → browse</span>
         </div>
+        {ver && onFeedback && <VersionFeedback key={f.name} f={f} onSend={onFeedback} />}
       </div>
     </div>
   );
@@ -451,15 +481,23 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
     return true;
   }
 
+  async function postNote(text: string): Promise<boolean> {
+    const res = await addFeedbackAction(idea.id, text);
+    if (res.error || !res.item) { setError(res.error ?? "Couldn't send."); return false; }
+    setThread((t) => [...t, res.item!]);
+    return true;
+  }
+
   async function sendFeedback() {
     if (!draft.trim() || sending) return;
     setSending(true);
-    const res = await addFeedbackAction(idea.id, draft);
+    const ok = await postNote(draft);
     setSending(false);
-    if (res.error || !res.item) return setError(res.error ?? "Couldn't send.");
-    setThread((t) => [...t, res.item!]);
-    setDraft("");
+    if (ok) setDraft("");
   }
+
+  /** From the pop-up: the version's tag on top, the note as a plain block underneath. */
+  const versionFeedback = (f: StoredFile, text: string) => postNote(`[@${f.name}](assets/${encodeURI(f.name)})\n\n${text.trim()}`);
 
   async function removeFeedback(id: string) {
     if (!confirm("Delete this note?")) return;
@@ -674,7 +712,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
       {showFinals && versionRow("final", "Final edits", "Pick or drop several at once. One post per final version when you schedule.", finals)}
 
       {viewing !== null && files[viewing] && (
-        <Lightbox files={files} urls={urls} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onTag={tagFile} />
+        <Lightbox files={files} urls={urls} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onTag={tagFile} onFeedback={versionFeedback} />
       )}
     </div>
   );
