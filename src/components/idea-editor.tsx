@@ -1,17 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { downloadZip } from "client-zip";
 import { createClient } from "@/lib/supabase/browser";
-import { uploadResumable } from "@/lib/tus-upload";
+import { startUpload, uploads } from "@/lib/upload-store";
 import { IDEA_BUCKET, IDEA_LABEL, IDEA_STATUSES, nextStatus, safeFileName, slug, versionFileName, versionLabel, versionOf, type IdeaVersion, type IdeaStatus } from "@/lib/ideas";
 import { addFeedbackAction, deleteFeedbackAction, deleteIdeaAction, schedulePostsFromIdeaAction, updateIdeaAction, type Feedback } from "@/app/(app)/ideas/actions";
 
 type Idea = { id: string; name: string; status: IdeaStatus; body: string; updated_at: string };
 type StoredFile = { name: string; size: number; type: string };
-type Uploading = { name: string; pct: number };
 
 const mb = (b: number) => (b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0);
 const isImage = (type: string, name: string) => type.startsWith("image/") || /\.(png|jpe?g|gif|webp|avif)$/i.test(name);
@@ -161,14 +160,15 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
   const fbRef = useRef<HTMLTextAreaElement>(null);
   const [files, setFiles] = useState<StoredFile[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
-  const [uploading, setUploading] = useState<Uploading[]>([]);
+  const allUploads = useSyncExternalStore(uploads.subscribe, uploads.get, uploads.getServer);
+  const mine = allUploads.filter((u) => u.group === idea.id);
+  const uploading = mine.filter((u) => u.state === "uploading");
+  const doneCount = mine.filter((u) => u.state === "done").length;
   const [exporting, setExporting] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const textRef = useRef<HTMLTextAreaElement>(null);
   const first = useRef(true);
   const taken = useRef(new Set<string>());
-  const aborts = useRef(new Map<string, () => void>());
-  const cancelled = useRef(new Set<string>());
   const [viewing, setViewing] = useState<number | null>(null);
   const openFile = (name: string) => { const i = files.findIndex((x) => x.name === name); if (i >= 0) setViewing(i); };
 
@@ -214,6 +214,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
     const list = (data ?? []).filter((f) => f.id).map((f) => ({ name: f.name, size: f.metadata?.size ?? 0, type: f.metadata?.mimetype ?? "" }));
     // Add, don't replace: names of uploads still in flight must stay reserved.
     for (const f of list) taken.current.add(f.name);
+    for (const n of uploads.inFlight(idea.id)) taken.current.add(n);
     setFiles(list);
     if (list.length) {
       const { data: signed } = await supabase.storage.from(IDEA_BUCKET).createSignedUrls(list.map((f) => `${idea.id}/${f.name}`), 3600);
@@ -221,16 +222,9 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
     }
   }, [supabase, idea.id]);
 
-  useEffect(() => { void loadFiles(); }, [loadFiles]);
+  // Reload on mount and whenever one of this idea's uploads finishes (also if it finished while you were on another page).
+  useEffect(() => { void loadFiles(); }, [loadFiles, doneCount]);
 
-  // Closing or reloading the tab kills uploads in progress: ask first.
-  const busy = uploading.length > 0;
-  useEffect(() => {
-    if (!busy) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [busy]);
 
   // Autosave name + body 800 ms after typing stops.
   useEffect(() => {
@@ -250,64 +244,21 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
     if (res.error) setError(res.error);
   }
 
-  /** Uploads files in parallel (each shows up as soon as it's done); returns stored names in order (null for failures). */
+  /** Uploads files in parallel via the app-wide queue (keeps going if you leave this page); stored names in order, null for failures. */
   async function upload(list: File[]): Promise<(string | null)[]> {
-    const names = list.map((f) => {
-      const stored = uniqueName(safeFileName(f.name), taken.current);
-      taken.current.add(stored);
-      return stored;
-    });
-    setUploading((u) => [...u, ...names.map((name) => ({ name, pct: 0 }))]);
-    return Promise.all(list.map(async (f, i) => {
-      let stored = names[i];
-      for (let attempt = 0; ; attempt++) {
-        try {
-          const name = stored;
-          const h = await uploadResumable(IDEA_BUCKET, `${idea.id}/${name}`, f, {
-            contentType: f.type,
-            onProgress: (pct) => setUploading((u) => u.map((x) => (x.name === name ? { ...x, pct } : x))),
-          });
-          aborts.current.set(name, h.abort);
-          await h.done;
-          aborts.current.delete(name);
-          setUploading((u) => u.filter((x) => x.name !== name));
-          await loadFiles();
-          return name;
-        } catch (e) {
-          aborts.current.delete(stored);
-          if (cancelled.current.delete(stored)) {
-            taken.current.delete(stored);
-            setUploading((u) => u.filter((x) => x.name !== stored));
-            return null;
-          }
-          // Path held by an earlier, abandoned upload: same file under the next free name (…-2.mp4).
-          if ((e as { status?: number }).status === 409 && attempt < 3) {
-            const next = uniqueName(stored, taken.current);
-            taken.current.add(next);
-            const old = stored;
-            stored = next;
-            setUploading((u) => u.map((x) => (x.name === old ? { name: next, pct: 0 } : x)));
-            continue;
-          }
-          taken.current.delete(stored);
-          setUploading((u) => u.filter((x) => x.name !== stored));
-          setError(`${stored}: ${(e as Error).message}`);
-          return null;
-        }
+    return Promise.all(list.map(async (f) => {
+      const name = uniqueName(safeFileName(f.name), taken.current);
+      taken.current.add(name);
+      const stored = await startUpload({ bucket: IDEA_BUCKET, dir: idea.id, name, file: f, group: idea.id, href: `/ideas/${idea.id}`, taken: taken.current });
+      if (!stored) {
+        const failed = uploads.get().find((u) => u.group === idea.id && u.name === name && u.state === "error");
+        if (failed) setError(`${name}: ${failed.error}`);
       }
+      return stored;
     }));
   }
 
-  const onCancelClick = (e: React.MouseEvent<HTMLButtonElement>) => cancelUpload(e.currentTarget.dataset.name!);
-
-  function cancelUpload(name: string) {
-    // tus abort() doesn't settle the upload's promise, so clean up here; abort(true) also deletes the partial on the server.
-    cancelled.current.add(name);
-    aborts.current.get(name)?.();
-    aborts.current.delete(name);
-    taken.current.delete(name);
-    setUploading((u) => u.filter((x) => x.name !== name));
-  }
+  const onCancelClick = (e: React.MouseEvent<HTMLButtonElement>) => uploads.cancel(e.currentTarget.dataset.id!);
 
   /** Paste/drop into the text: upload, then insert ![name](assets/name) at the cursor. */
   async function insertFiles(list: File[]) {
@@ -442,13 +393,13 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
             </div>
           ))}
           {ups.map((u) => (
-            <div key={u.name} className="flex aspect-[9/16] w-40 shrink-0 flex-col justify-end border-2 border-dashed border-ink/40 p-2 text-xs">
+            <div key={u.id} className="flex aspect-[9/16] w-40 shrink-0 flex-col justify-end border-2 border-dashed border-ink/40 p-2 text-xs">
               <span className="font-slogan text-xl">V{versionOf(u.name)?.n}</span>
               <span className="truncate">{versionOf(u.name)?.base}</span>
               <div className="mt-1 h-1.5 bg-desk"><div className="h-full bg-brand" style={{ width: `${u.pct}%` }} /></div>
               <span className="mt-1 flex items-center justify-between">
                 <span className="font-slogan">{u.pct}%</span>
-                <button type="button" data-name={u.name} onClick={onCancelClick} className="text-[10px] font-bold uppercase tracking-[.14em] text-brand underline">Cancel</button>
+                <button type="button" data-id={u.id} onClick={onCancelClick} className="text-[10px] font-bold uppercase tracking-[.14em] text-brand underline">Cancel</button>
               </span>
             </div>
           ))}
@@ -658,8 +609,8 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
               <input type="file" multiple className="sr-only" onChange={(e) => { const l = Array.from(e.target.files ?? []); e.target.value = ""; if (l.length) void upload(l); }} />
             </label>
             {uploading.filter((u) => !versionOf(u.name)).map((u) => (
-              <div key={u.name} className="mb-2 text-xs">
-                <div className="flex justify-between gap-2 font-bold"><span className="truncate">{u.name}</span><span className="flex items-center gap-2"><span className="font-slogan">{u.pct}%</span><button type="button" data-name={u.name} onClick={onCancelClick} className="text-brand" aria-label={`Cancel ${u.name}`}>×</button></span></div>
+              <div key={u.id} className="mb-2 text-xs">
+                <div className="flex justify-between gap-2 font-bold"><span className="truncate">{u.name}</span><span className="flex items-center gap-2"><span className="font-slogan">{u.pct}%</span><button type="button" data-id={u.id} onClick={onCancelClick} className="text-brand" aria-label={`Cancel ${u.name}`}>×</button></span></div>
                 <div className="mt-1 h-1.5 bg-desk"><div className="h-full bg-brand" style={{ width: `${u.pct}%` }} /></div>
               </div>
             ))}
