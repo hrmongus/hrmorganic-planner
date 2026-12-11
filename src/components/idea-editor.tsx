@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import { downloadZip } from "client-zip";
 import { createClient } from "@/lib/supabase/browser";
 import { uploadResumable } from "@/lib/tus-upload";
 import { IDEA_BUCKET, IDEA_LABEL, IDEA_STATUSES, nextStatus, safeFileName, slug, versionFileName, versionLabel, versionOf, type IdeaVersion, type IdeaStatus } from "@/lib/ideas";
-import { deleteIdeaAction, schedulePostsFromIdeaAction, updateIdeaAction } from "@/app/(app)/ideas/actions";
+import { addFeedbackAction, deleteFeedbackAction, deleteIdeaAction, schedulePostsFromIdeaAction, updateIdeaAction, type Feedback } from "@/app/(app)/ideas/actions";
 
 type Idea = { id: string; name: string; status: IdeaStatus; body: string; updated_at: string };
 type StoredFile = { name: string; size: number; type: string };
@@ -117,14 +117,18 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag }: {
   );
 }
 
-export function IdeaEditor({ idea }: { idea: Idea }) {
+export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[] }) {
   const supabase = useRef(createClient()).current;
   const [name, setName] = useState(idea.name);
   const [status, setStatus] = useState<IdeaStatus>(idea.status);
   const [body, setBody] = useState(idea.body);
   const [save, setSave] = useState<"saved" | "saving" | "error">("saved");
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState(false);
+  const [tab, setTab] = useState<"write" | "feedback">("write");
+  const [thread, setThread] = useState(feedback);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const fbRef = useRef<HTMLTextAreaElement>(null);
   const [files, setFiles] = useState<StoredFile[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState<Uploading[]>([]);
@@ -140,34 +144,35 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
 
   /** Insert an @tag for a file at the cursor (from the pop-up). */
   function tagFile(f: StoredFile) {
-    const el = textRef.current;
-    const at = el?.selectionStart ?? body.length;
+    const fb = tab === "feedback";
+    const el = fb ? fbRef.current : textRef.current;
+    const at = el?.selectionStart ?? (fb ? draft : body).length;
     const tag = `[@${f.name}](assets/${encodeURI(f.name)}) `;
-    setBody((b) => `${b.slice(0, at)}${tag}${b.slice(at)}`);
+    (fb ? setDraft : setBody)((b) => `${b.slice(0, at)}${tag}${b.slice(at)}`);
     setViewing(null);
-    setPreview(false);
   }
   // @-mention: start = index of "@", q = text typed after it, i = highlighted row.
-  const [mention, setMention] = useState<{ start: number; q: string; i: number; x: number; y: number } | null>(null);
+  const [mention, setMention] = useState<{ target: "body" | "fb"; start: number; q: string; i: number; x: number; y: number } | null>(null);
   const matches = mention ? files.filter((f) => f.name.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8) : [];
 
-  function detectMention(el: HTMLTextAreaElement) {
+  function detectMention(el: HTMLTextAreaElement, target: "body" | "fb" = "body") {
     const pos = el.selectionStart;
     const m = /(^|[\s(])@([^\s@()\[\]]*)$/.exec(el.value.slice(0, pos));
     if (!m || el.selectionEnd !== pos) return setMention(null);
     const start = pos - m[2].length - 1;
     const c = caretXY(el, start);
     const x = Math.max(0, Math.min(c.x, el.offsetWidth - 330)), y = c.y;
-    setMention((cur) => ({ start, q: m[2], i: cur && cur.start === start ? cur.i : 0, x, y }));
+    setMention((cur) => ({ target, start, q: m[2], i: cur && cur.start === start && cur.target === target ? cur.i : 0, x, y }));
   }
 
   function pickMention(f: StoredFile) {
-    const el = textRef.current;
+    const fb = mention?.target === "fb";
+    const el = fb ? fbRef.current : textRef.current;
     if (!el || !mention) return;
+    const text = fb ? draft : body;
     const tag = `[@${f.name}](assets/${encodeURI(f.name)})`;
     const end = mention.start + 1 + mention.q.length;
-    const nextBody = `${body.slice(0, mention.start)}${tag} ${body.slice(end)}`;
-    setBody(nextBody);
+    (fb ? setDraft : setBody)(`${text.slice(0, mention.start)}${tag} ${text.slice(end)}`);
     setMention(null);
     const caret = mention.start + tag.length + 1;
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret, caret); });
@@ -429,6 +434,128 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
     );
   };
 
+  /** Arrow/Enter/Tab/Esc inside the @ dropdown. Returns true when the key was used. */
+  function mentionKey(e: React.KeyboardEvent<HTMLTextAreaElement>): boolean {
+    if (!mention || !matches.length) { if (e.key === "Escape" && mention) { setMention(null); return true; } return false; }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const d = e.key === "ArrowDown" ? 1 : -1;
+      setMention({ ...mention, i: (mention.i + d + matches.length) % matches.length });
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      pickMention(matches[Math.min(mention.i, matches.length - 1)]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setMention(null);
+    } else return false;
+    return true;
+  }
+
+  async function sendFeedback() {
+    if (!draft.trim() || sending) return;
+    setSending(true);
+    const res = await addFeedbackAction(idea.id, draft);
+    setSending(false);
+    if (res.error || !res.item) return setError(res.error ?? "Couldn't send.");
+    setThread((t) => [...t, res.item!]);
+    setDraft("");
+  }
+
+  async function removeFeedback(id: string) {
+    if (!confirm("Delete this note?")) return;
+    const res = await deleteFeedbackAction(id);
+    if (res.error) return setError(res.error);
+    setThread((t) => t.filter((x) => x.id !== id));
+  }
+
+  // Markdown with tagged files as chips that open the pop-up preview.
+  const md: Components = {
+                  img: ({ src, alt }) => {
+                    const s = typeof src === "string" ? src : "";
+                    const resolved = s.startsWith("assets/") ? urls[s.slice(7)] : s;
+                    // eslint-disable-next-line @next/next/no-img-element
+                    return resolved ? <img src={resolved} alt={alt ?? ""} className="cursor-zoom-in" onClick={() => openFile(decodeURI(s.slice(7)))} /> : <span className="text-brand">[missing {s}]</span>;
+                  },
+                  a: ({ href, children }) => {
+                    if (href?.startsWith("assets/")) {
+                      const file = decodeURI(href.slice(7));
+                      const f = files.find((x) => x.name === file);
+                      // Tagged asset: ink chip; videos/images open the signed file in a new tab.
+                      return (
+                        <button type="button" onClick={() => f && openFile(file)} title={f ? `Preview ${file}` : `${file} was deleted`}
+                          className={`mx-0.5 inline-flex items-center gap-1 border-2 px-1.5 py-px align-middle text-xs font-bold ${f ? "border-ink bg-ink text-paper hover:opacity-85" : "cursor-default border-dashed border-brand text-brand"}`}>
+                          {f && (kind(f) === "IMG" || kind(f) === "VID") && <Thumb f={f} url={urls[file]} size="h-5 w-5" />}
+                          <span className="text-[8px] uppercase tracking-[.14em] opacity-70">{!f ? "MISSING" : versionOf(file) ? versionLabel(versionOf(file)!) : kind(f)}</span>{children}
+                        </button>
+                      );
+                    }
+                    return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+                  },
+                };
+
+  const mentionBox = mention && (
+              <div role="listbox" className="absolute z-20 w-80 max-w-[calc(100%-1rem)] border-2 border-ink bg-paper-2"
+                style={{ left: mention.x, top: mention.y + 4 }}>
+                <p className="border-b-2 border-ink bg-ink px-2 py-1 text-[9px] font-bold uppercase tracking-[.2em] text-paper">
+                  Tag a file{mention.q && ` · “${mention.q}”`}
+                </p>
+                {matches.length ? matches.map((f, n) => (
+                  <button key={f.name} type="button" role="option" aria-selected={n === mention.i}
+                    onMouseDown={(e) => { e.preventDefault(); pickMention(f); }}
+                    onMouseEnter={() => setMention({ ...mention, i: n })}
+                    className={`flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs ${n === mention.i ? "bg-brand text-paper" : ""}`}>
+                    <Thumb f={f} url={urls[f.name]} size="h-8 w-8" />
+                    <span className="min-w-0 flex-1 truncate font-bold">{f.name}</span>
+                    <span className="tabular-nums opacity-60">{mb(f.size)} MB</span>
+                  </button>
+                )) : (
+                  <p className="px-2 py-2 text-xs text-ink/60">{files.length ? "No file matches." : "No files yet. Add some in the Files panel →"}</p>
+                )}
+                <p className="border-t border-ink/20 px-2 py-1 text-[9px] font-bold uppercase tracking-[.14em] text-ink/45">↑↓ choose · Enter tag · Esc close</p>
+              </div>
+  );
+
+  const feedbackView = (
+    <div className="flex flex-col border-2 border-ink bg-paper-2">
+      <div className="flex min-h-[12rem] flex-col gap-3 p-3 md:min-h-[24rem] md:p-4">
+        {thread.length === 0 && <p className="py-10 text-center text-sm text-ink/50">No feedback yet. Leave a note on the script or an edit — type @ to point at a file or version.</p>}
+        {thread.map((f) => (
+          <article key={f.id} className={`max-w-[92%] border-2 border-ink p-2.5 ${f.mine ? "self-end bg-paper" : "self-start bg-desk"}`}>
+            <header className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.14em]">
+              <span className={f.mine ? "text-brand" : "text-cobalt"}>{f.author ?? "Someone"}</span>
+              <time className="font-normal text-ink/50" dateTime={f.created_at}>{new Date(f.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time>
+              {f.mine && <button type="button" onClick={() => removeFeedback(f.id)} aria-label="Delete note" className="ml-auto text-ink/40 hover:text-brand">✕</button>}
+            </header>
+            <div className="break-words text-sm leading-relaxed [&_a]:text-brand [&_a]:underline [&_img]:my-2 [&_img]:max-h-60 [&_img]:border-2 [&_img]:border-ink [&_li]:ml-5 [&_li]:list-disc [&_p]:my-1">
+              <ReactMarkdown components={md}>{f.body}</ReactMarkdown>
+            </div>
+          </article>
+        ))}
+      </div>
+      <div className="relative border-t-2 border-ink p-2">
+        <textarea
+          ref={fbRef}
+          value={draft}
+          rows={3}
+          placeholder="Your feedback… (@ to tag a file)"
+          onChange={(e) => { setDraft(e.target.value); detectMention(e.target, "fb"); }}
+          onClick={(e) => detectMention(e.currentTarget, "fb")}
+          onBlur={() => setTimeout(() => setMention(null), 120)}
+          onKeyDown={(e) => {
+            if (mentionKey(e)) return;
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void sendFeedback(); }
+          }}
+          className="pg-input w-full p-2 text-sm"
+        />
+        {mention?.target === "fb" && mentionBox}
+        <div className="mt-2 flex items-center gap-2">
+          <span className="pg-meta hidden sm:inline">Ctrl/⌘ + Enter to send</span>
+          <button type="button" onClick={() => void sendFeedback()} disabled={!draft.trim() || sending} className="pg-btn pg-btn-primary pg-btn-sm ml-auto">{sending ? "Sending…" : "Send"}</button>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3">
@@ -451,42 +578,12 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section className="flex flex-col gap-2">
           <div className="flex items-center gap-1">
-            <button type="button" onClick={() => setPreview(false)} aria-pressed={!preview} className="pg-btn pg-btn-sm">Write</button>
-            <button type="button" onClick={() => setPreview(true)} aria-pressed={preview} className="pg-btn pg-btn-sm">Preview</button>
+            <button type="button" onClick={() => setTab("write")} aria-pressed={tab === "write"} className="pg-btn pg-btn-sm">Write</button>
+            <button type="button" onClick={() => setTab("feedback")} aria-pressed={tab === "feedback"} className="pg-btn pg-btn-sm">Feedback{thread.length > 0 && ` · ${thread.length}`}</button>
             <span className="pg-meta ml-auto hidden sm:inline">Type @ to tag a file · Paste or drop files · Markdown</span>
             <span className="pg-meta ml-auto sm:hidden">Type @ to tag a file</span>
           </div>
-          {preview ? (
-            <div className="min-h-[18rem] border-2 border-ink bg-paper-2 p-4 md:min-h-[32rem] md:p-6 leading-relaxed [&_a]:text-brand [&_a]:underline [&_h1]:font-slogan [&_h1]:text-3xl [&_h1]:uppercase [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:border-b-[3px] [&_h2]:border-ink [&_h2]:pb-1 [&_h2]:font-slogan [&_h2]:text-xl [&_h2]:uppercase [&_h3]:mt-4 [&_h3]:font-bold [&_img]:my-3 [&_img]:max-h-[28rem] [&_img]:border-2 [&_img]:border-ink [&_li]:ml-5 [&_li]:list-disc [&_ol>li]:list-decimal [&_p]:my-2 [&_blockquote]:border-l-[6px] [&_blockquote]:border-brand [&_blockquote]:pl-3 [&_code]:bg-desk [&_code]:px-1">
-              <ReactMarkdown
-                components={{
-                  img: ({ src, alt }) => {
-                    const s = typeof src === "string" ? src : "";
-                    const resolved = s.startsWith("assets/") ? urls[s.slice(7)] : s;
-                    // eslint-disable-next-line @next/next/no-img-element
-                    return resolved ? <img src={resolved} alt={alt ?? ""} className="cursor-zoom-in" onClick={() => openFile(decodeURI(s.slice(7)))} /> : <span className="text-brand">[missing {s}]</span>;
-                  },
-                  a: ({ href, children }) => {
-                    if (href?.startsWith("assets/")) {
-                      const file = decodeURI(href.slice(7));
-                      const f = files.find((x) => x.name === file);
-                      // Tagged asset: ink chip; videos/images open the signed file in a new tab.
-                      return (
-                        <button type="button" onClick={() => f && openFile(file)} title={f ? `Preview ${file}` : `${file} was deleted`}
-                          className={`mx-0.5 inline-flex items-center gap-1 border-2 px-1.5 py-px align-middle text-xs font-bold ${f ? "border-ink bg-ink text-paper hover:opacity-85" : "cursor-default border-dashed border-brand text-brand"}`}>
-                          {f && (kind(f) === "IMG" || kind(f) === "VID") && <Thumb f={f} url={urls[file]} size="h-5 w-5" />}
-                          <span className="text-[8px] uppercase tracking-[.14em] opacity-70">{!f ? "MISSING" : versionOf(file) ? versionLabel(versionOf(file)!) : kind(f)}</span>{children}
-                        </button>
-                      );
-                    }
-                    return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
-                  },
-                }}
-              >
-                {body}
-              </ReactMarkdown>
-            </div>
-          ) : (
+          {tab === "feedback" ? feedbackView : (
             <div className="relative">
             <textarea
               ref={textRef}
@@ -495,20 +592,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
               onClick={(e) => detectMention(e.currentTarget)}
               onBlur={() => setTimeout(() => setMention(null), 120)}
               onScroll={() => setMention(null)}
-              onKeyDown={(e) => {
-                if (!mention || !matches.length) { if (e.key === "Escape") setMention(null); return; }
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                  e.preventDefault();
-                  const d = e.key === "ArrowDown" ? 1 : -1;
-                  setMention({ ...mention, i: (mention.i + d + matches.length) % matches.length });
-                } else if (e.key === "Enter" || e.key === "Tab") {
-                  e.preventDefault();
-                  pickMention(matches[Math.min(mention.i, matches.length - 1)]);
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  setMention(null);
-                }
-              }}
+              onKeyDown={mentionKey}
               onPaste={(e) => {
                 const list = Array.from(e.clipboardData.files);
                 if (list.length) { e.preventDefault(); void insertFiles(list); }
@@ -519,27 +603,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
               }}
               className="pg-input min-h-[18rem] p-4 font-mono text-sm leading-relaxed md:min-h-[32rem] md:p-5"
             />
-            {mention && (
-              <div role="listbox" className="absolute z-20 w-80 max-w-[calc(100%-1rem)] border-2 border-ink bg-paper-2"
-                style={{ left: mention.x, top: mention.y + 4 }}>
-                <p className="border-b-2 border-ink bg-ink px-2 py-1 text-[9px] font-bold uppercase tracking-[.2em] text-paper">
-                  Tag a file{mention.q && ` · “${mention.q}”`}
-                </p>
-                {matches.length ? matches.map((f, n) => (
-                  <button key={f.name} type="button" role="option" aria-selected={n === mention.i}
-                    onMouseDown={(e) => { e.preventDefault(); pickMention(f); }}
-                    onMouseEnter={() => setMention({ ...mention, i: n })}
-                    className={`flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs ${n === mention.i ? "bg-brand text-paper" : ""}`}>
-                    <Thumb f={f} url={urls[f.name]} size="h-8 w-8" />
-                    <span className="min-w-0 flex-1 truncate font-bold">{f.name}</span>
-                    <span className="tabular-nums opacity-60">{mb(f.size)} MB</span>
-                  </button>
-                )) : (
-                  <p className="px-2 py-2 text-xs text-ink/60">{files.length ? "No file matches." : "No files yet. Add some in the Files panel →"}</p>
-                )}
-                <p className="border-t border-ink/20 px-2 py-1 text-[9px] font-bold uppercase tracking-[.14em] text-ink/45">↑↓ choose · Enter tag · Esc close</p>
-              </div>
-            )}
+            {mention?.target === "body" && mentionBox}
             </div>
           )}
         </section>

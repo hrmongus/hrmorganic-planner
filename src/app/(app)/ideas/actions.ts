@@ -90,3 +90,21 @@ export async function schedulePostsFromIdeaAction(ideaId: string): Promise<{ err
   revalidatePath("/");
   redirect(`/posts/${firstId}`);
 }
+
+export type Feedback = { id: string; body: string; created_at: string; author: string | null; mine: boolean };
+
+export async function addFeedbackAction(ideaId: string, body: string): Promise<{ error?: string; item?: Feedback }> {
+  const user = await requireUser();
+  const text = body.trim();
+  if (!text) return { error: "Write something first." };
+  const { data, error } = await createAdminClient()
+    .from("idea_feedback").insert({ idea_id: ideaId, author: user.profileId, body: text }).select("id, body, created_at").single();
+  if (error) return { error: /idea_feedback/.test(error.message) ? "Run the idea_feedback migration in Supabase first." : error.message };
+  return { item: { ...data, author: user.name, mine: true } };
+}
+
+export async function deleteFeedbackAction(id: string): Promise<{ error?: string }> {
+  const user = await requireUser();
+  const { error } = await createAdminClient().from("idea_feedback").delete().eq("id", id).eq("author", user.profileId);
+  return error ? { error: error.message } : {};
+}
