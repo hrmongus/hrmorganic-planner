@@ -175,7 +175,8 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
     const { data, error: e } = await supabase.storage.from(IDEA_BUCKET).list(idea.id, { limit: 1000, sortBy: { column: "name", order: "asc" } });
     if (e) return setError(e.message);
     const list = (data ?? []).filter((f) => f.id).map((f) => ({ name: f.name, size: f.metadata?.size ?? 0, type: f.metadata?.mimetype ?? "" }));
-    taken.current = new Set(list.map((f) => f.name));
+    // Add, don't replace: names of uploads still in flight must stay reserved.
+    for (const f of list) taken.current.add(f.name);
     setFiles(list);
     if (list.length) {
       const { data: signed } = await supabase.storage.from(IDEA_BUCKET).createSignedUrls(list.map((f) => `${idea.id}/${f.name}`), 3600);
@@ -203,30 +204,32 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
     if (res.error) setError(res.error);
   }
 
-  /** Uploads files; returns the stored names in order (null for failures). */
+  /** Uploads files in parallel (each shows up as soon as it's done); returns stored names in order (null for failures). */
   async function upload(list: File[]): Promise<(string | null)[]> {
-    const out: (string | null)[] = [];
-    for (const f of list) {
+    const names = list.map((f) => {
       const stored = uniqueName(safeFileName(f.name), taken.current);
       taken.current.add(stored);
-      setUploading((u) => [...u, { name: stored, pct: 0 }]);
+      return stored;
+    });
+    setUploading((u) => [...u, ...names.map((name) => ({ name, pct: 0 }))]);
+    return Promise.all(list.map(async (f, i) => {
+      const stored = names[i];
       try {
         const h = await uploadResumable(IDEA_BUCKET, `${idea.id}/${stored}`, f, {
           contentType: f.type,
           onProgress: (pct) => setUploading((u) => u.map((x) => (x.name === stored ? { ...x, pct } : x))),
         });
         await h.done;
-        out.push(stored);
+        await loadFiles();
+        return stored;
       } catch (e) {
         taken.current.delete(stored);
         setError(`${stored}: ${(e as Error).message}`);
-        out.push(null);
+        return null;
       } finally {
         setUploading((u) => u.filter((x) => x.name !== stored));
       }
-    }
-    await loadFiles();
-    return out;
+    }));
   }
 
   /** Paste/drop into the text: upload, then insert ![name](assets/name) at the cursor. */
@@ -325,10 +328,12 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
   }
 
   const versionRow = (k: IdeaVersion["kind"], title: string, hint: string, list: { f: StoredFile; v: IdeaVersion }[]) => {
-    const nextN = Math.max(0, ...list.map((x) => x.v.n)) + 1;
     const ups = uploading.filter((u) => versionOf(u.name)?.kind === k);
+    const nextN = Math.max(0, ...list.map((x) => x.v.n), ...ups.map((u) => versionOf(u.name)!.n)) + 1;
     return (
-      <section className="pg-panel">
+      <section className="pg-panel"
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+        onDrop={(e) => { const l = Array.from(e.dataTransfer.files); if (l.length) { e.preventDefault(); addVersions(k, l); } }}>
         <div className="mb-3 flex flex-wrap items-baseline gap-3 border-b-[3px] border-ink pb-2">
           <h2 className="pg-h2">{title}</h2>
           <span className="font-slogan text-lg text-brand">{list.length}</span>
@@ -369,7 +374,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
           ))}
           {!list.length && !ups.length && (
             <label className="flex aspect-[9/16] w-40 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 border-2 border-dashed border-ink/30 text-center text-xs text-ink/55 hover:border-ink">
-              <span className="font-slogan text-2xl text-ink/40">V1</span>Upload the first cut
+              <span className="font-slogan text-2xl text-ink/40">V1</span>Upload or drop cuts<br />(several at once is fine)
               <input type="file" multiple accept="video/*,image/*" className="sr-only"
                 onChange={(e) => { const l = Array.from(e.target.files ?? []); e.target.value = ""; if (l.length) addVersions(k, l); }} />
             </label>
@@ -555,8 +560,8 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
           </button>
         </aside>
       </div>
-      {showDrafts && versionRow("draft", "Draft edits", "Each upload becomes the next version. Click to watch, @ Tag to reference it in the text.", drafts)}
-      {showFinals && versionRow("final", "Final edits", "One post per final version when you schedule. Usually same video, different hook or edit.", finals)}
+      {showDrafts && versionRow("draft", "Draft edits", "Pick or drop several files at once: they upload together as V1, V2, V3… Click to watch, @ Tag to reference.", drafts)}
+      {showFinals && versionRow("final", "Final edits", "Pick or drop several at once. One post per final version when you schedule.", finals)}
 
       {viewing !== null && files[viewing] && (
         <Lightbox files={files} urls={urls} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onTag={tagFile} />
