@@ -11,7 +11,13 @@ import {
   scheduleAction, unscheduleAction, updateScheduledAction, generateCopyAction, pickIdeaVideoAction,
 } from "@/app/(app)/posts/actions";
 
-export type IdeaLink = { id: string; name: string; autoGenerate: boolean; videos: { name: string; size: number; type: string; url: string | null }[] };
+export type IdeaLink = {
+  id: string; name: string; autoGenerate: boolean;
+  videos: { name: string; size: number; type: string; url: string | null }[];
+  /** "v2" when this post is one final version of the idea; siblings = all version posts of that idea. */
+  version?: string | null;
+  siblings?: { id: string; idea_version: string; status: string; title: string }[];
+};
 
 /** Width/height/duration of a remote video (signed URL); null if the browser can't decode it. */
 function probe(url: string): Promise<{ width: number; height: number; durationS: number } | null> {
@@ -80,11 +86,25 @@ export function PostEditor({ post, keywords, tz, homeTz, mode, idea = null }: { 
   const [picking, setPicking] = useState<string | null>(null);
   const autoRan = useRef(false);
 
+  // Posts created from final versions start without dimensions/duration: read them from the video once.
+  useEffect(() => {
+    if (!video || video.width || !(post.status === "idea" || post.status === "ready")) return;
+    let alive = true;
+    void probe(video.url).then((m) => {
+      if (!alive || !m) return;
+      setVideo((v) => (v ? { ...v, ...m } : v));
+      setVideoChanged(true);
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function generate() {
     setGen("working");
     setGenError(null);
     const res = await generateCopyAction({
-      ideaId: idea?.id ?? null, postId: post.id, notes, keyword: keyword || null, extra: extra || null,
+      ideaId: idea?.id ?? null, postId: post.id, notes, version: idea?.version ?? null,
+      versionCount: idea?.siblings?.length ?? 0, keyword: keyword || null, extra: extra || null,
       currentTitle: title, currentCaption: caption,
     });
     setGen("idle");
@@ -222,6 +242,22 @@ export function PostEditor({ post, keywords, tz, homeTz, mode, idea = null }: { 
         </section>
       )}
       {draft && up.error && <p className="border-l-[6px] border-brand bg-red-50 p-3 text-sm text-red-800">Last scheduling attempt failed: {up.error}</p>}
+
+      {idea?.siblings && idea.siblings.length > 1 && (
+        <nav className="flex flex-wrap items-stretch gap-0 border-b-[3px] border-ink" aria-label="Versions">
+          <span className="pg-meta self-center pr-3">Versions of <Link href={`/ideas/${idea.id}`} className="underline">{idea.name}</Link></span>
+          {idea.siblings.map((sib) => {
+            const on = sib.id === post.id;
+            return (
+              <Link key={sib.id} href={`/posts/${sib.id}`} aria-current={on ? "page" : undefined}
+                className={`flex items-baseline gap-2 border-2 border-b-0 px-3 py-1.5 ${on ? "border-ink bg-ink text-paper" : "border-transparent hover:border-ink/30"}`}>
+                <span className="font-slogan text-lg uppercase">{sib.idea_version}</span>
+                <span className={`text-[9px] font-bold uppercase tracking-[.14em] ${on ? "text-paper/70" : "text-ink/50"}`}>{sib.status}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      )}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         {/* Left: words */}

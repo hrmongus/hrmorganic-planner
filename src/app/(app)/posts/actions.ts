@@ -79,6 +79,7 @@ export async function deletePostAction(id: string) {
 /** AI draft of 3 titles + a caption, from the linked idea's script (or the post's notes). */
 export async function generateCopyAction(p: {
   ideaId: string | null; postId?: string; notes: string; keyword: string | null; extra: string | null;
+  version?: string | null; versionCount?: number;
   currentTitle: string; currentCaption: string;
 }): Promise<{ error?: string; titles?: string[]; caption?: string }> {
   await requireUser();
@@ -88,6 +89,7 @@ export async function generateCopyAction(p: {
     const out = await generateCopy({
       name: idea?.name ?? p.currentTitle ?? "", script, keyword: p.keyword, extra: p.extra?.trim() || null,
       currentTitle: p.currentTitle, currentCaption: p.currentCaption, postId: p.postId,
+      version: p.version ?? null, versionCount: p.versionCount ?? 0,
     });
     return out;
   } catch (e) {

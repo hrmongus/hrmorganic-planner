@@ -20,13 +20,25 @@ export default async function EditPostPage({ params }: { params: Promise<{ id: s
   ]);
   if (!post) notFound();
   // Separate query so posts still load if the copywriter migration (posts.idea_id) hasn't been run.
-  const { data: link } = await admin.from("posts").select("idea_id").eq("id", id).maybeSingle();
-  const ideaId = (link as { idea_id?: string | null } | null)?.idea_id ?? null;
-  const [idea, videos] = ideaId ? await Promise.all([loadIdeaScript(ideaId), listIdeaVideos(ideaId)]) : [null, []];
+  let link = (await admin.from("posts").select("idea_id, idea_version").eq("id", id).maybeSingle()).data as { idea_id?: string | null; idea_version?: string | null } | null;
+  if (!link) link = (await admin.from("posts").select("idea_id").eq("id", id).maybeSingle()).data as { idea_id?: string | null } | null;
+  const ideaId = link?.idea_id ?? null;
+  const [idea, videos, sibs] = ideaId
+    ? await Promise.all([
+        loadIdeaScript(ideaId), listIdeaVideos(ideaId),
+        admin.from("posts").select("id, idea_version, status, title").eq("idea_id", ideaId).not("idea_version", "is", null).then((r) => r.data ?? []),
+      ])
+    : [null, [], []];
+  const siblings = (sibs as { id: string; idea_version: string; status: string; title: string }[])
+    .sort((a, b) => Number(a.idea_version.slice(1)) - Number(b.idea_version.slice(1)));
+  const p = post as unknown as EditorPost;
   return (
     <>
       <PostEditor post={post as unknown as EditorPost} keywords={(kw ?? []).map((k) => k.keyword)} tz={env.timezone()} homeTz={env.homeTimezone()} mode={postingMode()}
-        idea={idea ? { id: idea.id, name: idea.name, videos, autoGenerate: false } : null} />
+        idea={idea ? {
+          id: idea.id, name: idea.name, videos, version: link?.idea_version ?? null, siblings,
+          autoGenerate: (p.status === "idea" || p.status === "ready") && !p.caption.trim(),
+        } : null} />
     </>
   );
 }

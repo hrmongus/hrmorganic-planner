@@ -6,8 +6,8 @@ import ReactMarkdown from "react-markdown";
 import { downloadZip } from "client-zip";
 import { createClient } from "@/lib/supabase/browser";
 import { uploadResumable } from "@/lib/tus-upload";
-import { IDEA_BUCKET, IDEA_LABEL, IDEA_STATUSES, nextStatus, safeFileName, slug, type IdeaStatus } from "@/lib/ideas";
-import { deleteIdeaAction, updateIdeaAction } from "@/app/(app)/ideas/actions";
+import { IDEA_BUCKET, IDEA_LABEL, IDEA_STATUSES, nextStatus, safeFileName, slug, versionFileName, versionLabel, versionOf, type IdeaVersion, type IdeaStatus } from "@/lib/ideas";
+import { deleteIdeaAction, schedulePostsFromIdeaAction, updateIdeaAction } from "@/app/(app)/ideas/actions";
 
 type Idea = { id: string; name: string; status: IdeaStatus; body: string; updated_at: string };
 type StoredFile = { name: string; size: number; type: string };
@@ -79,12 +79,13 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag }: {
   if (!f) return null;
   const url = urls[f.name];
   const k = kind(f);
+  const ver = versionOf(f.name);
   return (
     <div role="dialog" aria-modal="true" aria-label={f.name} onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 p-4">
       <div onClick={(e) => e.stopPropagation()} className="flex max-h-full w-full max-w-4xl flex-col border-2 border-ink bg-paper-2">
         <div className="flex items-center gap-2 border-b-2 border-ink bg-ink px-3 py-2 text-paper">
-          <span className="text-[9px] font-bold tracking-[.16em] opacity-70">{k}</span>
+          <span className="text-[9px] font-bold tracking-[.16em] opacity-70">{ver ? versionLabel(ver).toUpperCase() : k}</span>
           <span className="min-w-0 flex-1 truncate text-sm font-bold" title={f.name}>{f.name}</span>
           <span className="text-xs tabular-nums opacity-70">{mb(f.size)} MB · {index + 1}/{files.length}</span>
           <button type="button" onClick={onClose} aria-label="Close" className="ml-2 px-2 text-xl leading-none">×</button>
@@ -299,6 +300,85 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
   const next = nextStatus(status);
   const step = IDEA_STATUSES.indexOf(status);
 
+  // Edit versions (Draft edits from "For editing", Final edits from "Draft edit"): files named <kind>-v<n>--<name>.
+  const versionsOf = (k: IdeaVersion["kind"]) => files
+    .flatMap((f) => { const v = versionOf(f.name); return v && v.kind === k ? [{ f, v }] : []; })
+    .sort((a, b) => a.v.n - b.v.n);
+  const drafts = versionsOf("draft");
+  const finals = versionsOf("final");
+  const plainFiles = files.filter((f) => !versionOf(f.name));
+  const showDrafts = step >= IDEA_STATUSES.indexOf("for_editing") || drafts.length > 0;
+  const showFinals = step >= IDEA_STATUSES.indexOf("draft_edit") || finals.length > 0;
+
+  function addVersions(k: IdeaVersion["kind"], list: File[]) {
+    const pending = uploading.map((u) => versionOf(u.name)).filter((v) => v?.kind === k).map((v) => v!.n);
+    let n = Math.max(0, ...versionsOf(k).map((x) => x.v.n), ...pending) + 1;
+    void upload(list.map((f) => new File([f], versionFileName(k, n++, f.name), { type: f.type })));
+  }
+
+  const [scheduling, setScheduling] = useState(false);
+  async function scheduleFromIdea() {
+    setScheduling(true);
+    setError(null);
+    const res = await schedulePostsFromIdeaAction(idea.id); // redirects on success
+    if (res?.error) { setError(res.error); setScheduling(false); }
+  }
+
+  const versionRow = (k: IdeaVersion["kind"], title: string, hint: string, list: { f: StoredFile; v: IdeaVersion }[]) => {
+    const nextN = Math.max(0, ...list.map((x) => x.v.n)) + 1;
+    const ups = uploading.filter((u) => versionOf(u.name)?.kind === k);
+    return (
+      <section className="pg-panel">
+        <div className="mb-3 flex flex-wrap items-baseline gap-3 border-b-[3px] border-ink pb-2">
+          <h2 className="pg-h2">{title}</h2>
+          <span className="font-slogan text-lg text-brand">{list.length}</span>
+          <span className="text-xs text-ink/60">{hint}</span>
+          <label className="pg-btn pg-btn-sm ml-auto cursor-pointer">
+            + Upload v{nextN}
+            <input type="file" multiple accept="video/*,image/*" className="sr-only"
+              onChange={(e) => { const l = Array.from(e.target.files ?? []); e.target.value = ""; if (l.length) addVersions(k, l); }} />
+          </label>
+        </div>
+        <div className="flex gap-3 overflow-x-auto pb-1">
+          {list.map(({ f, v }) => (
+            <div key={f.name} className="flex w-40 shrink-0 flex-col border-2 border-ink bg-paper">
+              <button type="button" onClick={() => openFile(f.name)} title={`Preview ${f.name}`} className="relative block aspect-[9/16] w-full overflow-hidden bg-ink hover:opacity-85">
+                {urls[f.name] && kind(f) === "VID" && <video src={`${urls[f.name]}#t=0.5`} preload="metadata" muted playsInline className="h-full w-full object-cover" />}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {urls[f.name] && kind(f) === "IMG" && <img src={urls[f.name]} alt="" className="h-full w-full object-cover" />}
+                <span className="absolute left-0 top-0 bg-brand px-2 py-0.5 font-slogan text-xl leading-tight text-paper">V{v.n}</span>
+                <span className="absolute bottom-1 right-1 bg-ink/80 px-1.5 text-xs text-paper">▶</span>
+              </button>
+              <div className="flex flex-col gap-1 p-2 text-xs">
+                <span className="truncate font-bold" title={v.base}>{v.base}</span>
+                <span className="tabular-nums text-ink/55">{mb(f.size)} MB</span>
+                <div className="flex items-center gap-1">
+                  <button type="button" onClick={() => tagFile(f)} className="pg-btn pg-btn-sm flex-1">@ Tag</button>
+                  <button type="button" onClick={() => removeFile(f)} className="px-2 font-bold text-brand" aria-label={`Delete ${versionLabel(v)}`}>×</button>
+                </div>
+              </div>
+            </div>
+          ))}
+          {ups.map((u) => (
+            <div key={u.name} className="flex aspect-[9/16] w-40 shrink-0 flex-col justify-end border-2 border-dashed border-ink/40 p-2 text-xs">
+              <span className="font-slogan text-xl">V{versionOf(u.name)?.n}</span>
+              <span className="truncate">{versionOf(u.name)?.base}</span>
+              <div className="mt-1 h-1.5 bg-desk"><div className="h-full bg-brand" style={{ width: `${u.pct}%` }} /></div>
+              <span className="mt-1 font-slogan">{u.pct}%</span>
+            </div>
+          ))}
+          {!list.length && !ups.length && (
+            <label className="flex aspect-[9/16] w-40 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 border-2 border-dashed border-ink/30 text-center text-xs text-ink/55 hover:border-ink">
+              <span className="font-slogan text-2xl text-ink/40">V1</span>Upload the first cut
+              <input type="file" multiple accept="video/*,image/*" className="sr-only"
+                onChange={(e) => { const l = Array.from(e.target.files ?? []); e.target.value = ""; if (l.length) addVersions(k, l); }} />
+            </label>
+          )}
+        </div>
+      </section>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3">
@@ -344,7 +424,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
                         <button type="button" onClick={() => f && openFile(file)} title={f ? `Preview ${file}` : `${file} was deleted`}
                           className={`mx-0.5 inline-flex items-center gap-1 border-2 px-1.5 py-px align-middle text-xs font-bold ${f ? "border-ink bg-ink text-paper hover:opacity-85" : "cursor-default border-dashed border-brand text-brand"}`}>
                           {f && (kind(f) === "IMG" || kind(f) === "VID") && <Thumb f={f} url={urls[file]} size="h-5 w-5" />}
-                          <span className="text-[8px] tracking-[.14em] opacity-70">{f ? kind(f) : "MISSING"}</span>{children}
+                          <span className="text-[8px] uppercase tracking-[.14em] opacity-70">{!f ? "MISSING" : versionOf(file) ? versionLabel(versionOf(file)!) : kind(f)}</span>{children}
                         </button>
                       );
                     }
@@ -417,21 +497,21 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
           <div className="pg-panel">
             <div className="mb-2 flex items-baseline justify-between">
               <span className="pg-meta">Files</span>
-              <span className="font-slogan text-lg">{files.length}</span>
+              <span className="font-slogan text-lg">{plainFiles.length}</span>
             </div>
             <p className="mb-3 text-xs text-ink/60">Screen recordings, screenshots, visual scripts. Up to 5 GB each.</p>
             <label className="pg-btn mb-3 w-full">
               + Add files
               <input type="file" multiple className="sr-only" onChange={(e) => { const l = Array.from(e.target.files ?? []); e.target.value = ""; if (l.length) void upload(l); }} />
             </label>
-            {uploading.map((u) => (
+            {uploading.filter((u) => !versionOf(u.name)).map((u) => (
               <div key={u.name} className="mb-2 text-xs">
                 <div className="flex justify-between font-bold"><span className="truncate">{u.name}</span><span className="font-slogan">{u.pct}%</span></div>
                 <div className="mt-1 h-1.5 bg-desk"><div className="h-full bg-brand" style={{ width: `${u.pct}%` }} /></div>
               </div>
             ))}
             <ul className="flex flex-col text-xs">
-              {files.map((f) => (
+              {plainFiles.map((f) => (
                 <li key={f.name} className="flex items-center gap-2 border-t border-ink/15 py-1.5">
                   <button type="button" onClick={() => openFile(f.name)} className="flex min-w-0 flex-1 items-center gap-2 text-left hover:opacity-85" title={`Preview ${f.name}`}>
                     <Thumb f={f} url={urls[f.name]} />
@@ -455,8 +535,18 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
 
           {status === "approved" && (
             <div className="flex flex-col gap-1">
-              <Link href={`/posts/new?idea=${idea.id}`} className="pg-btn pg-btn-primary py-3 text-xs">Schedule this →</Link>
-              <p className="text-xs text-ink/60">Opens a post with the title + caption drafted from this script, and lets you pick the final video from these files.</p>
+              {finals.length ? (
+                <button type="button" onClick={() => void scheduleFromIdea()} disabled={scheduling} className="pg-btn pg-btn-primary py-3 text-xs">
+                  {scheduling ? "Creating posts…" : finals.length > 1 ? `Schedule ${finals.length} versions →` : "Schedule this →"}
+                </button>
+              ) : (
+                <Link href={`/posts/new?idea=${idea.id}`} className="pg-btn pg-btn-primary py-3 text-xs">Schedule this →</Link>
+              )}
+              <p className="text-xs text-ink/60">
+                {finals.length > 1
+                  ? `Creates one post per final version (V1–V${finals.at(-1)!.v.n}), each with its own title + caption drafted from the script.`
+                  : "Opens a post with the title + caption drafted from this script."}
+              </p>
             </div>
           )}
           {error && <p className="border-l-[6px] border-brand bg-red-50 p-2 text-xs text-red-800">{error}</p>}
@@ -465,6 +555,9 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
           </button>
         </aside>
       </div>
+      {showDrafts && versionRow("draft", "Draft edits", "Each upload becomes the next version. Click to watch, @ Tag to reference it in the text.", drafts)}
+      {showFinals && versionRow("final", "Final edits", "One post per final version when you schedule. Usually same video, different hook or edit.", finals)}
+
       {viewing !== null && files[viewing] && (
         <Lightbox files={files} urls={urls} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onTag={tagFile} />
       )}

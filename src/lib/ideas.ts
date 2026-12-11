@@ -28,6 +28,15 @@ export function safeFileName(name: string) {
   return (clean || "file").slice(-80);
 }
 
+/** Edit versions are plain files named draft-v<n>--<name> / final-v<n>--<name> in the idea's folder. */
+export type IdeaVersion = { kind: "draft" | "final"; n: number; base: string };
+export function versionOf(name: string): IdeaVersion | null {
+  const m = /^(draft|final)-v(\d+)--(.+)$/.exec(name);
+  return m ? { kind: m[1] as IdeaVersion["kind"], n: Number(m[2]), base: m[3] } : null;
+}
+export const versionLabel = (v: IdeaVersion) => `${v.kind === "draft" ? "Draft" : "Final"} v${v.n}`;
+export const versionFileName = (kind: IdeaVersion["kind"], n: number, original: string) => `${kind}-v${n}--${safeFileName(original).slice(-60)}`;
+
 export function slug(name: string) {
   return name.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").toLowerCase().slice(0, 60) || "idea";
 }

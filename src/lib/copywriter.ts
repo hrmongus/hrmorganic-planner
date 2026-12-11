@@ -74,6 +74,8 @@ export async function generateCopy(p: {
   currentTitle?: string;
   currentCaption?: string;
   postId?: string;
+  version?: string | null;
+  versionCount?: number;
 }): Promise<CopyDraft> {
   if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY isn't set in Vercel yet.");
   if (!p.script.trim()) throw new Error("There's no script to write from. Fill in the idea's text (or Notes) first.");
@@ -94,6 +96,9 @@ export async function generateCopy(p: {
     `<script>\n${p.script}\n</script>`,
     p.keyword ? `<manychat_keyword>${p.keyword}</manychat_keyword>` : "<manychat_keyword>none</manychat_keyword>",
     p.currentTitle || p.currentCaption ? `<current_draft>\n<title>${p.currentTitle ?? ""}</title>\n<caption>\n${p.currentCaption ?? ""}\n</caption>\n</current_draft>` : "",
+    p.version
+      ? `<version>This post is the ${p.version} cut, one of ${p.versionCount || "several"} versions of the same video that go out as separate posts. The versions are ~90% the same and differ in hook, edit style or small script changes. If the script marks parts that belong to ${p.version} (e.g. a "${p.version}" or "${p.version.toUpperCase()}" hook), write from those. Give this version its own title wording so the posts don't look duplicated.</version>`
+      : "",
     p.extra ? `<instruction_for_this_one>${p.extra}</instruction_for_this_one>` : "",
   ].filter(Boolean).join("\n\n");
 
