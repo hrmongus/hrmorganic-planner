@@ -8,10 +8,11 @@ type Row = { id: string; name: string; status: IdeaStatus; updated_at: string; p
 
 const date = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
-export default async function IdeasPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+export default async function IdeasPage({ searchParams }: { searchParams: Promise<{ view?: string; error?: string }> }) {
   await requireUser();
-  const view = (await searchParams).view === "list" ? "list" : "board";
-  const { data } = await createAdminClient()
+  const sp = await searchParams;
+  const view = sp.view === "list" ? "list" : "board";
+  const { data, error } = await createAdminClient()
     .from("ideas").select("id, name, status, updated_at, profiles!ideas_created_by_fkey(name)").order("updated_at", { ascending: false });
   const ideas = (data ?? []) as Row[];
   const by = (r: Row) => (Array.isArray(r.profiles) ? r.profiles[0]?.name : r.profiles?.name) ?? "";
@@ -30,6 +31,13 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
           <Link href="/ideas?view=list" className={`${nav} ${view === "list" ? "bg-black text-white" : ""}`}>List</Link>
         </div>
       </div>
+
+      {(sp.error || error) && (
+        <p className="rounded bg-red-50 p-3 text-sm text-red-800">
+          {sp.error ?? error?.message}
+          {/ideas/.test(sp.error ?? error?.message ?? "") && " — the ideas migration hasn't been run in Supabase yet."}
+        </p>
+      )}
 
       {view === "board" ? (
         <div className="flex gap-3 overflow-x-auto pb-4">

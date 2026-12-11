@@ -12,7 +12,7 @@ export async function createIdeaAction(formData: FormData) {
   if (!name) return;
   const { data, error } = await createAdminClient()
     .from("ideas").insert({ name, body: IDEA_TEMPLATE, created_by: user.profileId }).select("id").single();
-  if (error) throw new Error(error.message);
+  if (error) redirect(`/ideas?error=${encodeURIComponent(error.message)}`);
   revalidatePath("/ideas");
   redirect(`/ideas/${data.id}`);
 }
