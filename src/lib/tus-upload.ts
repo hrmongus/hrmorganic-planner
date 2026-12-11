@@ -25,7 +25,17 @@ export async function uploadResumable(
       removeFingerprintOnSuccess: true,
       chunkSize: 6 * 1024 * 1024, // Supabase requires exactly 6 MB
       metadata: { bucketName: bucket, objectName: path, contentType: opts.contentType || "application/octet-stream", cacheControl: "3600" },
-      onError: (e) => reject(new Error(`Upload failed: ${e.message}`)),
+      // 409 = an object (or an abandoned, unfinished upload) already holds this path. tus would retry it
+      // for ~40 s while the bar sits at 1%; fail fast instead so the caller can pick a new name.
+      onShouldRetry: (err) => {
+        const status = (err as tus.DetailedError).originalResponse?.getStatus?.() ?? 0;
+        if (status === 409) return false;
+        return (status === 0 || status >= 500 || status === 423) && navigator.onLine;
+      },
+      onError: (e) => {
+        const status = (e as tus.DetailedError).originalResponse?.getStatus?.() ?? 0;
+        reject(Object.assign(new Error(`Upload failed: ${e.message}`), { status }));
+      },
       onProgress: (sent, total) => opts.onProgress?.(Math.round((sent / total) * 100)),
       onSuccess: () => resolve(),
     });

@@ -133,6 +133,8 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const first = useRef(true);
   const taken = useRef(new Set<string>());
+  const aborts = useRef(new Map<string, () => void>());
+  const cancelled = useRef(new Set<string>());
   const [viewing, setViewing] = useState<number | null>(null);
   const openFile = (name: string) => { const i = files.findIndex((x) => x.name === name); if (i >= 0) setViewing(i); };
 
@@ -186,6 +188,15 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
 
   useEffect(() => { void loadFiles(); }, [loadFiles]);
 
+  // Closing or reloading the tab kills uploads in progress: ask first.
+  const busy = uploading.length > 0;
+  useEffect(() => {
+    if (!busy) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [busy]);
+
   // Autosave name + body 800 ms after typing stops.
   useEffect(() => {
     if (first.current) { first.current = false; return; }
@@ -213,23 +224,54 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
     });
     setUploading((u) => [...u, ...names.map((name) => ({ name, pct: 0 }))]);
     return Promise.all(list.map(async (f, i) => {
-      const stored = names[i];
-      try {
-        const h = await uploadResumable(IDEA_BUCKET, `${idea.id}/${stored}`, f, {
-          contentType: f.type,
-          onProgress: (pct) => setUploading((u) => u.map((x) => (x.name === stored ? { ...x, pct } : x))),
-        });
-        await h.done;
-        await loadFiles();
-        return stored;
-      } catch (e) {
-        taken.current.delete(stored);
-        setError(`${stored}: ${(e as Error).message}`);
-        return null;
-      } finally {
-        setUploading((u) => u.filter((x) => x.name !== stored));
+      let stored = names[i];
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const name = stored;
+          const h = await uploadResumable(IDEA_BUCKET, `${idea.id}/${name}`, f, {
+            contentType: f.type,
+            onProgress: (pct) => setUploading((u) => u.map((x) => (x.name === name ? { ...x, pct } : x))),
+          });
+          aborts.current.set(name, h.abort);
+          await h.done;
+          aborts.current.delete(name);
+          setUploading((u) => u.filter((x) => x.name !== name));
+          await loadFiles();
+          return name;
+        } catch (e) {
+          aborts.current.delete(stored);
+          if (cancelled.current.delete(stored)) {
+            taken.current.delete(stored);
+            setUploading((u) => u.filter((x) => x.name !== stored));
+            return null;
+          }
+          // Path held by an earlier, abandoned upload: same file under the next free name (…-2.mp4).
+          if ((e as { status?: number }).status === 409 && attempt < 3) {
+            const next = uniqueName(stored, taken.current);
+            taken.current.add(next);
+            const old = stored;
+            stored = next;
+            setUploading((u) => u.map((x) => (x.name === old ? { name: next, pct: 0 } : x)));
+            continue;
+          }
+          taken.current.delete(stored);
+          setUploading((u) => u.filter((x) => x.name !== stored));
+          setError(`${stored}: ${(e as Error).message}`);
+          return null;
+        }
       }
     }));
+  }
+
+  const onCancelClick = (e: React.MouseEvent<HTMLButtonElement>) => cancelUpload(e.currentTarget.dataset.name!);
+
+  function cancelUpload(name: string) {
+    // tus abort() doesn't settle the upload's promise, so clean up here; abort(true) also deletes the partial on the server.
+    cancelled.current.add(name);
+    aborts.current.get(name)?.();
+    aborts.current.delete(name);
+    taken.current.delete(name);
+    setUploading((u) => u.filter((x) => x.name !== name));
   }
 
   /** Paste/drop into the text: upload, then insert ![name](assets/name) at the cursor. */
@@ -316,7 +358,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
   function addVersions(k: IdeaVersion["kind"], list: File[]) {
     const pending = uploading.map((u) => versionOf(u.name)).filter((v) => v?.kind === k).map((v) => v!.n);
     let n = Math.max(0, ...versionsOf(k).map((x) => x.v.n), ...pending) + 1;
-    void upload(list.map((f) => new File([f], versionFileName(k, n++, f.name), { type: f.type })));
+    void upload(list.map((f) => new File([f], versionFileName(k, n++, f.name), { type: f.type, lastModified: f.lastModified })));
   }
 
   const [scheduling, setScheduling] = useState(false);
@@ -369,7 +411,10 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
               <span className="font-slogan text-xl">V{versionOf(u.name)?.n}</span>
               <span className="truncate">{versionOf(u.name)?.base}</span>
               <div className="mt-1 h-1.5 bg-desk"><div className="h-full bg-brand" style={{ width: `${u.pct}%` }} /></div>
-              <span className="mt-1 font-slogan">{u.pct}%</span>
+              <span className="mt-1 flex items-center justify-between">
+                <span className="font-slogan">{u.pct}%</span>
+                <button type="button" data-name={u.name} onClick={onCancelClick} className="text-[10px] font-bold uppercase tracking-[.14em] text-brand underline">Cancel</button>
+              </span>
             </div>
           ))}
           {!list.length && !ups.length && (
@@ -512,7 +557,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
             </label>
             {uploading.filter((u) => !versionOf(u.name)).map((u) => (
               <div key={u.name} className="mb-2 text-xs">
-                <div className="flex justify-between font-bold"><span className="truncate">{u.name}</span><span className="font-slogan">{u.pct}%</span></div>
+                <div className="flex justify-between gap-2 font-bold"><span className="truncate">{u.name}</span><span className="flex items-center gap-2"><span className="font-slogan">{u.pct}%</span><button type="button" data-name={u.name} onClick={onCancelClick} className="text-brand" aria-label={`Cancel ${u.name}`}>×</button></span></div>
                 <div className="mt-1 h-1.5 bg-desk"><div className="h-full bg-brand" style={{ width: `${u.pct}%` }} /></div>
               </div>
             ))}
