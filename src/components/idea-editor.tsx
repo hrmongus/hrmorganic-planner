@@ -45,6 +45,77 @@ function uniqueName(name: string, taken: Set<string>) {
   for (let i = 2; ; i++) if (!taken.has(`${base}-${i}${ext}`)) return `${base}-${i}${ext}`;
 }
 
+/** Square thumbnail: image, first frame of a video, or a type label. */
+function Thumb({ f, url, size = "h-10 w-10" }: { f: StoredFile; url?: string; size?: string }) {
+  const k = kind(f);
+  if (url && k === "IMG")
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={url} alt="" loading="lazy" className={`${size} shrink-0 border border-ink object-cover`} />;
+  if (url && k === "VID")
+    return (
+      <span className={`relative ${size} shrink-0 overflow-hidden border border-ink bg-ink`}>
+        <video src={`${url}#t=0.5`} preload="metadata" muted playsInline className="h-full w-full object-cover" />
+        <span className="absolute bottom-0 right-0 bg-ink px-0.5 text-[7px] font-bold text-paper">▶</span>
+      </span>
+    );
+  return <span className={`flex ${size} shrink-0 items-center justify-center border border-ink text-[8px] font-bold tracking-[.1em]`}>{k}</span>;
+}
+
+/** Pop-up preview. Esc / backdrop closes, ← → steps through files. */
+function Lightbox({ files, urls, index, onIndex, onClose, onTag }: {
+  files: StoredFile[]; urls: Record<string, string>; index: number;
+  onIndex: (i: number) => void; onClose: () => void; onTag?: (f: StoredFile) => void;
+}) {
+  const f = files[index];
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowRight") onIndex((index + 1) % files.length);
+      else if (e.key === "ArrowLeft") onIndex((index - 1 + files.length) % files.length);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [index, files.length, onIndex, onClose]);
+  if (!f) return null;
+  const url = urls[f.name];
+  const k = kind(f);
+  return (
+    <div role="dialog" aria-modal="true" aria-label={f.name} onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 p-4">
+      <div onClick={(e) => e.stopPropagation()} className="flex max-h-full w-full max-w-4xl flex-col border-2 border-ink bg-paper-2">
+        <div className="flex items-center gap-2 border-b-2 border-ink bg-ink px-3 py-2 text-paper">
+          <span className="text-[9px] font-bold tracking-[.16em] opacity-70">{k}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-bold" title={f.name}>{f.name}</span>
+          <span className="text-xs tabular-nums opacity-70">{mb(f.size)} MB · {index + 1}/{files.length}</span>
+          <button type="button" onClick={onClose} aria-label="Close" className="ml-2 px-2 text-xl leading-none">×</button>
+        </div>
+        <div className="relative flex min-h-0 flex-1 items-center justify-center bg-desk p-3">
+          {!url ? <p className="text-sm text-ink/60">Loading…</p>
+            : k === "IMG" ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={url} alt={f.name} className="max-h-[72vh] max-w-full border-2 border-ink object-contain" />
+            ) : k === "VID" ? (
+              <video key={url} src={url} controls autoPlay playsInline className="max-h-[72vh] max-w-full border-2 border-ink bg-ink" />
+            ) : /\.pdf$/i.test(f.name) ? (
+              <iframe src={url} title={f.name} className="h-[72vh] w-full border-2 border-ink bg-paper" />
+            ) : (
+              <p className="py-16 text-sm text-ink/60">No preview for this file type.</p>
+            )}
+          {files.length > 1 && <>
+            <button type="button" onClick={() => onIndex((index - 1 + files.length) % files.length)} aria-label="Previous" className="absolute left-2 top-1/2 -translate-y-1/2 border-2 border-ink bg-paper-2 px-2 py-1 font-bold">←</button>
+            <button type="button" onClick={() => onIndex((index + 1) % files.length)} aria-label="Next" className="absolute right-2 top-1/2 -translate-y-1/2 border-2 border-ink bg-paper-2 px-2 py-1 font-bold">→</button>
+          </>}
+        </div>
+        <div className="flex items-center gap-2 border-t-2 border-ink px-3 py-2">
+          {onTag && <button type="button" onClick={() => onTag(f)} className="pg-btn pg-btn-sm">@ Tag in text</button>}
+          {url && <a href={url} download={f.name} className="pg-btn pg-btn-sm">Download ↓</a>}
+          <span className="pg-meta ml-auto">Esc close · ← → browse</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function IdeaEditor({ idea }: { idea: Idea }) {
   const supabase = useRef(createClient()).current;
   const [name, setName] = useState(idea.name);
@@ -61,6 +132,18 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const first = useRef(true);
   const taken = useRef(new Set<string>());
+  const [viewing, setViewing] = useState<number | null>(null);
+  const openFile = (name: string) => { const i = files.findIndex((x) => x.name === name); if (i >= 0) setViewing(i); };
+
+  /** Insert an @tag for a file at the cursor (from the pop-up). */
+  function tagFile(f: StoredFile) {
+    const el = textRef.current;
+    const at = el?.selectionStart ?? body.length;
+    const tag = `[@${f.name}](assets/${encodeURI(f.name)}) `;
+    setBody((b) => `${b.slice(0, at)}${tag}${b.slice(at)}`);
+    setViewing(null);
+    setPreview(false);
+  }
   // @-mention: start = index of "@", q = text typed after it, i = highlighted row.
   const [mention, setMention] = useState<{ start: number; q: string; i: number; x: number; y: number } | null>(null);
   const matches = mention ? files.filter((f) => f.name.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 8) : [];
@@ -250,7 +333,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
                     const s = typeof src === "string" ? src : "";
                     const resolved = s.startsWith("assets/") ? urls[s.slice(7)] : s;
                     // eslint-disable-next-line @next/next/no-img-element
-                    return resolved ? <img src={resolved} alt={alt ?? ""} /> : <span className="text-brand">[missing {s}]</span>;
+                    return resolved ? <img src={resolved} alt={alt ?? ""} className="cursor-zoom-in" onClick={() => openFile(decodeURI(s.slice(7)))} /> : <span className="text-brand">[missing {s}]</span>;
                   },
                   a: ({ href, children }) => {
                     if (href?.startsWith("assets/")) {
@@ -258,10 +341,11 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
                       const f = files.find((x) => x.name === file);
                       // Tagged asset: ink chip; videos/images open the signed file in a new tab.
                       return (
-                        <a href={urls[file]} target="_blank" rel="noreferrer" title={file}
-                          className={`mx-0.5 inline-flex items-baseline gap-1 border-2 px-1.5 py-px text-xs font-bold !no-underline ${f ? "border-ink bg-ink !text-paper" : "border-brand border-dashed !text-brand"}`}>
+                        <button type="button" onClick={() => f && openFile(file)} title={f ? `Preview ${file}` : `${file} was deleted`}
+                          className={`mx-0.5 inline-flex items-center gap-1 border-2 px-1.5 py-px align-middle text-xs font-bold ${f ? "border-ink bg-ink text-paper hover:opacity-85" : "cursor-default border-dashed border-brand text-brand"}`}>
+                          {f && (kind(f) === "IMG" || kind(f) === "VID") && <Thumb f={f} url={urls[file]} size="h-5 w-5" />}
                           <span className="text-[8px] tracking-[.14em] opacity-70">{f ? kind(f) : "MISSING"}</span>{children}
-                        </a>
+                        </button>
                       );
                     }
                     return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
@@ -315,10 +399,7 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
                     onMouseDown={(e) => { e.preventDefault(); pickMention(f); }}
                     onMouseEnter={() => setMention({ ...mention, i: n })}
                     className={`flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs ${n === mention.i ? "bg-brand text-paper" : ""}`}>
-                    {isImage(f.type, f.name) && urls[f.name]
-                      // eslint-disable-next-line @next/next/no-img-element
-                      ? <img src={urls[f.name]} alt="" className="h-7 w-7 shrink-0 border border-ink object-cover" />
-                      : <span className={`flex h-7 w-7 shrink-0 items-center justify-center border text-[8px] font-bold tracking-[.1em] ${n === mention.i ? "border-paper" : "border-ink"}`}>{kind(f)}</span>}
+                    <Thumb f={f} url={urls[f.name]} size="h-8 w-8" />
                     <span className="min-w-0 flex-1 truncate font-bold">{f.name}</span>
                     <span className="tabular-nums opacity-60">{mb(f.size)} MB</span>
                   </button>
@@ -352,8 +433,13 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
             <ul className="flex flex-col text-xs">
               {files.map((f) => (
                 <li key={f.name} className="flex items-center gap-2 border-t border-ink/15 py-1.5">
-                  <a href={urls[f.name]} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-bold underline" title={f.name}>{f.name}</a>
-                  <span className="tabular-nums text-ink/55">{mb(f.size)} MB</span>
+                  <button type="button" onClick={() => openFile(f.name)} className="flex min-w-0 flex-1 items-center gap-2 text-left hover:opacity-85" title={`Preview ${f.name}`}>
+                    <Thumb f={f} url={urls[f.name]} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold">{f.name}</span>
+                      <span className="tabular-nums text-ink/55">{kind(f)} · {mb(f.size)} MB</span>
+                    </span>
+                  </button>
                   <button type="button" onClick={() => removeFile(f)} className="px-1 font-bold text-brand" aria-label={`Delete ${f.name}`}>×</button>
                 </li>
               ))}
@@ -368,7 +454,10 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
           </div>
 
           {status === "approved" && (
-            <Link href={`/posts/new?title=${encodeURIComponent(name)}`} className="pg-btn pg-btn-primary py-3 text-xs">Create post from this idea →</Link>
+            <div className="flex flex-col gap-1">
+              <Link href={`/posts/new?idea=${idea.id}`} className="pg-btn pg-btn-primary py-3 text-xs">Schedule this →</Link>
+              <p className="text-xs text-ink/60">Opens a post with the title + caption drafted from this script, and lets you pick the final video from these files.</p>
+            </div>
           )}
           {error && <p className="border-l-[6px] border-brand bg-red-50 p-2 text-xs text-red-800">{error}</p>}
           <button type="button" disabled={pending} onClick={() => confirm("Delete this idea and all its files?") && startTransition(() => deleteIdeaAction(idea.id))} className="self-start text-[10px] font-bold uppercase tracking-[.16em] text-brand underline">
@@ -376,6 +465,9 @@ export function IdeaEditor({ idea }: { idea: Idea }) {
           </button>
         </aside>
       </div>
+      {viewing !== null && files[viewing] && (
+        <Lightbox files={files} urls={urls} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onTag={tagFile} />
+      )}
     </div>
   );
 }

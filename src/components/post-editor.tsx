@@ -1,14 +1,28 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { VideoUpload, type UploadedVideo } from "@/components/video-upload";
 import { checkPost, PLATFORMS, PLATFORM_LABEL, type Platform } from "@/lib/rules";
 import { formatInZone, localInputToUtc, timeInZone, utcToLocalInput } from "@/lib/time";
 import {
   deletePostAction, markNotScheduledAction, refreshStatusAction, retryAction, savePostAction,
-  scheduleAction, unscheduleAction, updateScheduledAction,
+  scheduleAction, unscheduleAction, updateScheduledAction, generateCopyAction, pickIdeaVideoAction,
 } from "@/app/(app)/posts/actions";
+
+export type IdeaLink = { id: string; name: string; autoGenerate: boolean; videos: { name: string; size: number; type: string; url: string | null }[] };
+
+/** Width/height/duration of a remote video (signed URL); null if the browser can't decode it. */
+function probe(url: string): Promise<{ width: number; height: number; durationS: number } | null> {
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    v.onloadedmetadata = () => resolve({ width: v.videoWidth, height: v.videoHeight, durationS: Math.round(v.duration * 100) / 100 });
+    v.onerror = () => resolve(null);
+    v.src = url;
+  });
+}
 
 type PlatformResult = { success: boolean | null; message: string | null; postId: string | null; url: string | null };
 export type EditorPost = {
@@ -37,7 +51,7 @@ function tooSoon(iso: string) {
   return new Date(iso).getTime() < Date.now() + MIN_LEAD_MS;
 }
 
-export function PostEditor({ post, keywords, tz, homeTz, mode }: { post: EditorPost; keywords: string[]; tz: string; homeTz: string; mode: "private" | "public" }) {
+export function PostEditor({ post, keywords, tz, homeTz, mode, idea = null }: { post: EditorPost; keywords: string[]; tz: string; homeTz: string; mode: "private" | "public"; idea?: IdeaLink | null }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +71,40 @@ export function PostEditor({ post, keywords, tz, homeTz, mode }: { post: EditorP
       : null,
   );
   const [videoChanged, setVideoChanged] = useState(false);
+  // AI drafts
+  const [gen, setGen] = useState<"idle" | "working">("idle");
+  const [genError, setGenError] = useState<string | null>(null);
+  const [titleOptions, setTitleOptions] = useState<string[]>([]);
+  const [extra, setExtra] = useState("");
+  const [undo, setUndo] = useState<{ title: string; caption: string } | null>(null);
+  const [picking, setPicking] = useState<string | null>(null);
+  const autoRan = useRef(false);
+
+  async function generate() {
+    setGen("working");
+    setGenError(null);
+    const res = await generateCopyAction({
+      ideaId: idea?.id ?? null, postId: post.id, notes, keyword: keyword || null, extra: extra || null,
+      currentTitle: title, currentCaption: caption,
+    });
+    setGen("idle");
+    if (res.error || !res.titles || res.caption === undefined) return setGenError(res.error ?? "No draft came back.");
+    setUndo({ title, caption });
+    setTitleOptions(res.titles);
+    if (res.titles[0]) setTitle(res.titles[0]);
+    setCaption(res.caption);
+  }
+
+  async function pickIdeaVideo(v: IdeaLink["videos"][number]) {
+    setPicking(v.name);
+    setError(null);
+    const meta = v.url ? await probe(v.url) : null;
+    const res = await pickIdeaVideoAction(idea!.id, v.name);
+    setPicking(null);
+    if (res.error || !res.url || !res.path) return setError(res.error ?? "Couldn't use that video.");
+    setVideo({ url: res.url, path: res.path, sizeBytes: res.sizeBytes || v.size, width: meta?.width ?? null, height: meta?.height ?? null, durationS: meta?.durationS ?? null });
+    setVideoChanged(true);
+  }
 
   const s = post.status;
   const draft = s === "idea" || s === "ready";
@@ -66,6 +114,15 @@ export function PostEditor({ post, keywords, tz, homeTz, mode }: { post: EditorP
   const [tooLate] = useState(() => scheduled && !!post.scheduled_at && tooSoon(post.scheduled_at));
   const textEditable = draft || (scheduled && !tooLate && !uncertain && up.state !== "publishing");
   const mediaEditable = draft;
+
+  // Coming from an approved idea with empty fields: draft the title + caption straight away.
+  useEffect(() => {
+    if (autoRan.current || !idea?.autoGenerate || !textEditable || caption.trim()) return;
+    autoRan.current = true;
+    const t = setTimeout(() => void generate(), 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const issues = useMemo(
     () => checkPost({ title, caption, platforms, sizeBytes: video?.sizeBytes, width: video?.width, height: video?.height, durationS: video?.durationS, knownKeywords: keywords }),
@@ -79,6 +136,7 @@ export function PostEditor({ post, keywords, tz, homeTz, mode }: { post: EditorP
     title, caption, platforms, scheduledAt: whenUtc, status, igTrial, igTrialGraduation: grad,
     manychatKeyword: keyword || null, notes: notes || null,
     ...(videoChanged ? { video } : {}),
+    ...(!post.id && idea ? { ideaId: idea.id } : {}),
   });
 
   function act(fn: () => Promise<{ error?: string; id?: string }>, after: "list" | "stay" = "stay") {
@@ -168,6 +226,46 @@ export function PostEditor({ post, keywords, tz, homeTz, mode }: { post: EditorP
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         {/* Left: words */}
         <div className="flex flex-col gap-5">
+          {textEditable && (
+            <section className="border-2 border-ink bg-paper-2">
+              <div className="flex flex-wrap items-center gap-2 border-b-2 border-ink bg-ink px-3 py-2 text-paper">
+                <span className="text-[9px] font-bold uppercase tracking-[.2em]">AI draft</span>
+                <span className="text-xs text-paper/70">
+                  {idea ? <>from the script of <Link href={`/ideas/${idea.id}`} className="font-bold text-paper underline">{idea.name}</Link></> : "from the Notes field"} · follows your <Link href="/voice" className="font-bold text-paper underline">voice</Link>
+                </span>
+              </div>
+              <div className="flex flex-col gap-2 p-3">
+                <div className="flex gap-0">
+                  <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Optional: anything specific for this one (e.g. shorter, mention the free template)"
+                    className="pg-input border-r-0 text-sm" onKeyDown={(e) => { if (e.key === "Enter" && gen === "idle") { e.preventDefault(); void generate(); } }} />
+                  <button type="button" onClick={() => void generate()} disabled={gen === "working"} className="pg-btn pg-btn-primary shrink-0">
+                    {gen === "working" ? "Writing…" : title || caption ? "Rewrite ↻" : "Write it →"}
+                  </button>
+                </div>
+                {gen === "working" && <div className="h-1 overflow-hidden bg-desk"><div className="h-full w-1/3 animate-[pgload_1.1s_ease-in-out_infinite] bg-brand" /></div>}
+                {genError && <p className="border-l-[6px] border-brand bg-red-50 p-2 text-xs text-red-800">{genError}</p>}
+                {titleOptions.length > 1 && (
+                  <div className="flex flex-col gap-1">
+                    <span className="pg-meta">Title options · click to use</span>
+                    {titleOptions.map((t) => (
+                      <button key={t} type="button" onClick={() => setTitle(t)} aria-pressed={t === title}
+                        className={`border-2 px-2 py-1.5 text-left text-sm font-bold ${t === title ? "border-ink bg-ink text-paper" : "border-ink/30 hover:border-ink"}`}>
+                        {t} <span className="ml-1 text-[10px] font-medium opacity-60">{t.length}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {undo && gen === "idle" && (
+                  <button type="button" className="self-start text-[10px] font-bold uppercase tracking-[.16em] underline"
+                    onClick={() => { setTitle(undo.title); setCaption(undo.caption); setUndo(null); setTitleOptions([]); }}>
+                    ← Undo AI draft
+                  </button>
+                )}
+                {!idea && !notes.trim() && <p className="text-xs text-ink/55">No script linked. Write what the video says in Notes, or create the post from an approved idea.</p>}
+              </div>
+            </section>
+          )}
+
           <label className="pg-label">
             <span className="flex justify-between"><span className="pg-meta">Title · YouTube</span><span className={`pg-meta ${title.length > 100 ? "text-brand" : ""}`}>{title.length}/100</span></span>
             <input value={title} onChange={(e) => setTitle(e.target.value)} disabled={!textEditable} className="pg-input text-base font-bold" placeholder="What's the video called?" />
@@ -208,7 +306,29 @@ export function PostEditor({ post, keywords, tz, homeTz, mode }: { post: EditorP
                 </div>
               </div>
             ) : (
-              <VideoUpload onUploaded={(v) => { setVideo(v); setVideoChanged(true); }} />
+              <>
+                {idea && idea.videos.length > 0 && mediaEditable && (
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs text-ink/60">From the idea&apos;s files:</span>
+                    {idea.videos.map((v) => (
+                      <div key={v.name} className="flex items-center gap-2 border-2 border-ink/20 p-1.5">
+                        {v.url
+                          ? <video src={`${v.url}#t=0.5`} preload="metadata" muted playsInline className="h-16 w-9 shrink-0 bg-ink object-cover" />
+                          : <span className="h-16 w-9 shrink-0 bg-ink" />}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-bold" title={v.name}>{v.name}</span>
+                          <span className="text-[10px] text-ink/55">{(v.size / 1024 / 1024).toFixed(1)} MB</span>
+                        </span>
+                        <button type="button" disabled={!!picking} onClick={() => void pickIdeaVideo(v)} className="pg-btn pg-btn-sm shrink-0">
+                          {picking === v.name ? "Copying…" : "Use"}
+                        </button>
+                      </div>
+                    ))}
+                    <span className="pg-meta mt-1">or upload</span>
+                  </div>
+                )}
+                <VideoUpload onUploaded={(v) => { setVideo(v); setVideoChanged(true); }} />
+              </>
             )}
           </section>
 

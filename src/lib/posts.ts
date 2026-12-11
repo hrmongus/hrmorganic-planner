@@ -12,6 +12,8 @@ export type PostInput = {
   igTrialGraduation: "SS_PERFORMANCE" | "MANUAL";
   manychatKeyword: string | null;
   notes: string | null;
+  /** Set once, when a post is created from an approved idea. Needs the copywriter migration. */
+  ideaId?: string | null;
   video?: { url: string; path: string; sizeBytes: number; width: number | null; height: number | null; durationS: number | null } | null;
 };
 
@@ -74,7 +76,7 @@ export async function savePost(actorId: string, raw: PostInput, id?: string) {
 
   const q = id
     ? admin.from("posts").update(row).eq("id", id)
-    : admin.from("posts").insert({ ...row, created_by: actorId });
+    : admin.from("posts").insert({ ...row, created_by: actorId, ...(input.ideaId ? { idea_id: input.ideaId } : {}) });
   const { data, error } = await q.select("id").single();
   if (error) throw new Error(error.message);
   return data.id as string;

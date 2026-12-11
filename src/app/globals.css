@@ -130,3 +130,9 @@
   /* The red disc (the only circle in the system). */
   .pg-disc { display: inline-block; width: .8rem; height: .8rem; border-radius: 9999px; background: var(--color-brand); flex-shrink: 0; }
 }
+
+/* Indeterminate progress bar (AI drafting). */
+@keyframes pgload {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
