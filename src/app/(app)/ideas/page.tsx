@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth/user";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { IDEA_LABEL, IDEA_STATUSES, initialOf, normStatus, ownerPill, type IdeaStatus } from "@/lib/ideas";
+import { BOARD_STATUSES, IDEA_LABEL, initialOf, normStatus, ownerPill, type IdeaStatus } from "@/lib/ideas";
 import { createIdeaAction } from "./actions";
 
 type Row = { id: string; name: string; status: IdeaStatus; updated_at: string; assignee?: string | null; profiles: { name: string } | { name: string }[] | null };
@@ -28,7 +28,7 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-4">
         <div>
-          <p className="pg-meta mb-1">{ideas.length} in the pipeline</p>
+          <p className="pg-meta mb-1">{ideas.filter((i) => i.status !== "posted").length} in the pipeline · <Link href="/ideas?view=list" className="underline">{ideas.filter((i) => i.status === "posted").length} posted</Link></p>
           <h1 className="pg-h1">Content<span className="text-brand">.</span></h1>
         </div>
         <form action={createIdeaAction} className="flex w-full gap-0 sm:w-auto">
@@ -50,9 +50,9 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
 
       {view === "board" ? (
         <div className="flex gap-3 overflow-x-auto pb-4">
-          {IDEA_STATUSES.map((s, n) => {
+          {BOARD_STATUSES.map((s, n) => {
             const col = ideas.filter((i) => i.status === s);
-            const last = n === IDEA_STATUSES.length - 1;
+            const last = n === BOARD_STATUSES.length - 1;
             return (
               <div key={s} className="flex w-60 shrink-0 flex-col gap-2">
                 <div className={`flex items-baseline gap-2 border-b-[3px] pb-1.5 ${last ? "border-brand" : "border-ink"}`}>
@@ -79,7 +79,7 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
               {ideas.map((i) => (
                 <tr key={i.id}>
                   <td><Link href={`/ideas/${i.id}`} className="font-bold underline">{i.name}</Link></td>
-                  <td><span className={`pg-tag ${i.status === "approved" ? "pg-tag-red" : "pg-tag-outline"}`}>{IDEA_LABEL[i.status]}</span></td>
+                  <td><span className={`pg-tag ${i.status === "posted" ? "pg-tag-cobalt" : i.status === "approved" ? "pg-tag-red" : "pg-tag-outline"}`}>{IDEA_LABEL[i.status]}</span></td>
                   <td>{pill(i) ?? <span className="text-ink/35">–</span>}</td>
                   <td>{by(i)}</td>
                   <td className="tabular-nums">{date(i.updated_at)}</td>

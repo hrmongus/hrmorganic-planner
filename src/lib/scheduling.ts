@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkPost, type Platform } from "@/lib/rules";
+import { markIdeaPostedIfDone } from "@/lib/idea-progress";
 import {
   cancelJob, createJob, findJob, getStatus, MIN_LEAD_MS, retryJob, updateJob, UploadPostError,
   type JobPost, type JobStatus,
@@ -52,6 +53,11 @@ async function patchRow(id: string, values: Record<string, unknown>) {
 
 /** Schedule a 'ready' post at its scheduled_at, or publish now only when explicitly asked. */
 export async function schedulePost(actorId: string, id: string, opts: { publishNow?: boolean } = {}) {
+  await scheduleJob(actorId, id, opts);
+  await markIdeaPostedIfDone(id);
+}
+
+async function scheduleJob(actorId: string, id: string, opts: { publishNow?: boolean }) {
   const r = await load(id);
   if (r.status !== "ready") throw new Error(`Only "ready" posts can be scheduled (this one is ${r.status}).`);
   if (!r.video_url) throw new Error("Upload a video first.");

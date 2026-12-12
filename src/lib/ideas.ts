@@ -1,7 +1,9 @@
 // Shared (client + server) definitions for the video ideas board.
 export const IDEA_STATUSES = [
-  "idea", "draft", "script_approved", "recorded", "for_editing", "draft_edit", "approved",
+  "idea", "draft", "script_approved", "recorded", "for_editing", "draft_edit", "approved", "posted",
 ] as const;
+/** Board columns: "posted" is stored and shown in List, but has no column. */
+export const BOARD_STATUSES = IDEA_STATUSES.filter((s) => s !== "posted");
 export type IdeaStatus = (typeof IDEA_STATUSES)[number];
 
 export const IDEA_LABEL: Record<IdeaStatus, string> = {
@@ -12,6 +14,7 @@ export const IDEA_LABEL: Record<IdeaStatus, string> = {
   for_editing: "For editing",
   draft_edit: "Draft edit",
   approved: "Approved",
+  posted: "Posted",
 };
 
 /** Old rows saved as "script_draft" (removed status) read as "draft" until the migration rewrites them. */
