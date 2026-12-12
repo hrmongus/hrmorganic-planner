@@ -7,8 +7,8 @@ import { downloadZip } from "client-zip";
 import { createClient } from "@/lib/supabase/browser";
 import { startUpload, uploads } from "@/lib/upload-store";
 import { ScriptEditor, type ScriptEditorHandle } from "@/components/script-editor";
-import { IDEA_BUCKET, IDEA_LABEL, IDEA_STATUSES, nextStatus, safeFileName, slug, versionFileName, versionLabel, versionOf, type IdeaVersion, type IdeaStatus } from "@/lib/ideas";
-import { addFeedbackAction, deleteFeedbackAction, deleteIdeaAction, schedulePostsFromIdeaAction, updateIdeaAction, type Feedback } from "@/app/(app)/ideas/actions";
+import { IDEA_BUCKET, IDEA_LABEL, IDEA_STATUSES, initialOf, nextStatus, ownerPill, safeFileName, slug, versionFileName, versionLabel, versionOf, type IdeaVersion, type IdeaStatus } from "@/lib/ideas";
+import { addFeedbackAction, deleteFeedbackAction, deleteIdeaAction, setAssigneeAction, schedulePostsFromIdeaAction, updateIdeaAction, type Feedback } from "@/app/(app)/ideas/actions";
 
 type Field = "body" | "fb" | "pop";
 type Idea = { id: string; name: string; status: IdeaStatus; body: string; updated_at: string };
@@ -132,7 +132,16 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag, videoRef, start
   );
 }
 
-export function IdeaEditor({ idea, feedback, me = "H" }: { idea: Idea; feedback: Feedback[]; me?: string }) {
+export function IdeaEditor({ idea, feedback, me = "H", people = [], assignee = null }: {
+  idea: Idea; feedback: Feedback[]; me?: string; people?: { id: string; name: string }[]; assignee?: string | null;
+}) {
+  const [owner, setOwner] = useState(assignee);
+  async function changeOwner(id: string) {
+    const prev = owner;
+    setOwner(id);
+    const res = await setAssigneeAction(idea.id, id);
+    if (res.error) { setOwner(prev); setError(res.error); }
+  }
   const supabase = useRef(createClient()).current;
   const [name, setName] = useState(idea.name);
   const [status, setStatus] = useState<IdeaStatus>(idea.status);
@@ -688,6 +697,18 @@ export function IdeaEditor({ idea, feedback, me = "H" }: { idea: Idea; feedback:
         </section>
 
         <aside className="flex flex-col gap-4 lg:sticky lg:top-20">
+          {people.length > 0 && (
+            <div className="flex items-center gap-2">
+              <span className="pg-meta mr-1">Waiting on</span>
+              {people.map((p) => (
+                <button key={p.id} type="button" onClick={() => void changeOwner(p.id)} aria-pressed={owner === p.id}
+                  className={`flex flex-1 items-center justify-center gap-2 border-2 py-2 text-xs font-bold uppercase tracking-[.14em] ${owner === p.id ? "border-ink bg-ink text-paper" : "border-ink/25 hover:border-ink"}`}>
+                  <span className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-extrabold ${ownerPill(p.name)}`}>{initialOf(p.name)}</span>
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="pg-panel">
             <div className="mb-2 flex items-baseline justify-between">
               <span className="pg-meta">Files</span>

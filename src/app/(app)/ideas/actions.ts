@@ -108,3 +108,11 @@ export async function deleteFeedbackAction(id: string): Promise<{ error?: string
   const { error } = await createAdminClient().from("idea_feedback").delete().eq("id", id).eq("author", user.profileId);
   return error ? { error: error.message } : {};
 }
+
+export async function setAssigneeAction(ideaId: string, profileId: string | null): Promise<{ error?: string }> {
+  await requireUser();
+  const { error } = await createAdminClient().from("ideas").update({ assignee: profileId }).eq("id", ideaId);
+  if (error) return { error: /assignee/.test(error.message) ? "Run the idea_assignee migration in Supabase first." : error.message };
+  revalidatePath("/ideas");
+  return {};
+}

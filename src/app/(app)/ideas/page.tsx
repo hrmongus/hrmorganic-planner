@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth/user";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { IDEA_LABEL, IDEA_STATUSES, normStatus, type IdeaStatus } from "@/lib/ideas";
+import { IDEA_LABEL, IDEA_STATUSES, initialOf, normStatus, ownerPill, type IdeaStatus } from "@/lib/ideas";
 import { createIdeaAction } from "./actions";
 
-type Row = { id: string; name: string; status: IdeaStatus; updated_at: string; profiles: { name: string } | { name: string }[] | null };
+type Row = { id: string; name: string; status: IdeaStatus; updated_at: string; assignee?: string | null; profiles: { name: string } | { name: string }[] | null };
 
 const date = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
@@ -12,8 +12,16 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
   await requireUser();
   const sp = await searchParams;
   const view = sp.view === "list" ? "list" : "board";
-  const { data, error } = await createAdminClient()
-    .from("ideas").select("id, name, status, updated_at, profiles!ideas_created_by_fkey(name)").order("updated_at", { ascending: false });
+  const admin = createAdminClient();
+  const cols = "id, name, status, updated_at, profiles!ideas_created_by_fkey(name)";
+  const first = await admin.from("ideas").select(`${cols}, assignee`).order("updated_at", { ascending: false });
+  // Before the assignee migration runs, load the board without owners.
+  const { data, error } = first.error && /assignee/.test(first.error.message)
+    ? await admin.from("ideas").select(cols).order("updated_at", { ascending: false })
+    : first;
+  const { data: people } = await admin.from("profiles").select("id, name");
+  const owner = (r: Row) => people?.find((p) => p.id === r.assignee)?.name ?? null;
+  const pill = (r: Row) => { const o = owner(r); return o ? <span title={`Waiting on ${o}`} className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold ${ownerPill(o)}`}>{initialOf(o)}</span> : null; };
   const ideas = ((data ?? []) as Row[]).map((i) => ({ ...i, status: normStatus(i.status) }));
   const by = (r: Row) => (Array.isArray(r.profiles) ? r.profiles[0]?.name : r.profiles?.name) ?? "";
   return (
@@ -54,7 +62,7 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
                 </div>
                 {col.map((i) => (
                   <Link key={i.id} href={`/ideas/${i.id}`} className={`border-2 p-2.5 hover:opacity-85 ${last ? "border-brand bg-brand text-paper" : "border-ink bg-paper-2"}`}>
-                    <p className="font-bold leading-snug">{i.name}</p>
+                    <p className="flex items-start gap-2 font-bold leading-snug"><span className="flex-1">{i.name}</span>{pill(i)}</p>
                     <p className={`mt-1.5 text-[9px] font-bold uppercase tracking-[.16em] ${last ? "text-paper/75" : "text-ink/55"}`}>{by(i)} · {date(i.updated_at)}</p>
                   </Link>
                 ))}
@@ -66,17 +74,18 @@ export default async function IdeasPage({ searchParams }: { searchParams: Promis
       ) : (
         <div className="pg-panel max-w-4xl">
           <table className="pg-table">
-            <thead><tr><th>Name</th><th>Status</th><th>By</th><th>Updated</th></tr></thead>
+            <thead><tr><th>Name</th><th>Status</th><th>Waiting on</th><th>By</th><th>Updated</th></tr></thead>
             <tbody>
               {ideas.map((i) => (
                 <tr key={i.id}>
                   <td><Link href={`/ideas/${i.id}`} className="font-bold underline">{i.name}</Link></td>
                   <td><span className={`pg-tag ${i.status === "approved" ? "pg-tag-red" : "pg-tag-outline"}`}>{IDEA_LABEL[i.status]}</span></td>
+                  <td>{pill(i) ?? <span className="text-ink/35">–</span>}</td>
                   <td>{by(i)}</td>
                   <td className="tabular-nums">{date(i.updated_at)}</td>
                 </tr>
               ))}
-              {!ideas.length && <tr><td colSpan={4} className="py-8"><span className="pg-statement text-ink/60">No ideas yet. Write one down<span className="text-brand">.</span></span></td></tr>}
+              {!ideas.length && <tr><td colSpan={5} className="py-8"><span className="pg-statement text-ink/60">No ideas yet. Write one down<span className="text-brand">.</span></span></td></tr>}
             </tbody>
           </table>
         </div>

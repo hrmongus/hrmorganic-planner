@@ -9,10 +9,13 @@ export default async function IdeaPage({ params }: { params: Promise<{ id: strin
   const user = await requireUser();
   const { id } = await params;
   const admin = createAdminClient();
-  const [{ data }, fb] = await Promise.all([
+  const [{ data }, fb, own, { data: people }] = await Promise.all([
     admin.from("ideas").select("id, name, status, body, updated_at").eq("id", id).maybeSingle(),
     // Tolerant: if the feedback migration hasn't run yet, the page still loads with an empty thread.
     admin.from("idea_feedback").select("id, body, created_at, author, profiles(name)").eq("idea_id", id).order("created_at"),
+    // Separate query: before the assignee migration it fails on its own and the page still loads.
+    admin.from("ideas").select("assignee").eq("id", id).maybeSingle(),
+    admin.from("profiles").select("id, name").order("name"),
   ]);
   if (!data) notFound();
   const idea = data as { id: string; name: string; status: IdeaStatus; body: string; updated_at: string };
@@ -21,5 +24,5 @@ export default async function IdeaPage({ params }: { params: Promise<{ id: strin
     const p = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
     return { id: r.id, body: r.body, created_at: r.created_at, author: p?.name ?? null, mine: r.author === user.profileId };
   });
-  return <IdeaEditor idea={{ ...idea, status: normStatus(idea.status) }} feedback={feedback} me={(user.name.trim()[0] ?? "H").toUpperCase()} />;
+  return <IdeaEditor idea={{ ...idea, status: normStatus(idea.status) }} feedback={feedback} people={people ?? []} assignee={(own.data as { assignee?: string | null } | null)?.assignee ?? null} me={(user.name.trim()[0] ?? "H").toUpperCase()} />;
 }

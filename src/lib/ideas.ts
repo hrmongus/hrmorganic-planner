@@ -40,3 +40,8 @@ export const versionFileName = (kind: IdeaVersion["kind"], n: number, original: 
 export function slug(name: string) {
   return name.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").toLowerCase().slice(0, 60) || "idea";
 }
+
+/** Owner pill: first letter of the name; Hrmo red, Viktoria yellow. */
+export const initialOf = (name: string) => (name.trim()[0] ?? "?").toUpperCase();
+export const ownerPill = (name: string) =>
+  initialOf(name) === "H" ? "bg-brand text-paper" : initialOf(name) === "V" ? "bg-[#ffd23f] text-ink" : "bg-ink text-paper";
