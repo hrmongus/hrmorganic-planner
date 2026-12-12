@@ -141,3 +141,18 @@
 @media (max-width: 767px) {
   input:not([data-big]), textarea, select { font-size: 16px !important; }
 }
+
+/* Script editor: tagged files as red pills, three highlighter colours. */
+.script-ed p { margin: 0; }
+.script-ed .tag-pill {
+  display: inline-block; margin: 0 .1em; padding: 0 .55em; border-radius: 999px;
+  background: var(--color-brand); color: var(--color-paper);
+  font-family: var(--font-sans); font-size: .8em; font-weight: 700; line-height: 1.6;
+  white-space: nowrap; cursor: pointer; user-select: none; vertical-align: baseline;
+}
+.script-ed .tag-pill:hover { opacity: .85; }
+.script-ed .tag-pill.ProseMirror-selectednode { outline: 2px solid var(--color-ink); outline-offset: 1px; }
+.script-ed mark { color: inherit; padding: 0 .08em; background: #ffe45c !important; }
+.script-ed mark[data-color="red"] { background: #f7b8ae !important; }
+.script-ed mark[data-color="blue"] { background: #bfd0f5 !important; }
+.script-ed strong { font-weight: 800; }

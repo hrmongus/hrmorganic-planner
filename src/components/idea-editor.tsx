@@ -6,6 +6,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import { downloadZip } from "client-zip";
 import { createClient } from "@/lib/supabase/browser";
 import { startUpload, uploads } from "@/lib/upload-store";
+import { ScriptEditor, type ScriptEditorHandle } from "@/components/script-editor";
 import { IDEA_BUCKET, IDEA_LABEL, IDEA_STATUSES, nextStatus, safeFileName, slug, versionFileName, versionLabel, versionOf, type IdeaVersion, type IdeaStatus } from "@/lib/ideas";
 import { addFeedbackAction, deleteFeedbackAction, deleteIdeaAction, schedulePostsFromIdeaAction, updateIdeaAction, type Feedback } from "@/app/(app)/ideas/actions";
 
@@ -156,7 +157,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
   const doneCount = mine.filter((u) => u.state === "done").length;
   const [exporting, setExporting] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const textRef = useRef<HTMLTextAreaElement>(null);
+  const scriptRef = useRef<ScriptEditorHandle | null>(null);
   const first = useRef(true);
   const taken = useRef(new Set<string>());
   const [viewing, setViewing] = useState<number | null>(null);
@@ -164,12 +165,11 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
 
   /** Insert an @tag for a file at the cursor (from the pop-up). */
   function tagFile(f: StoredFile) {
-    const fb = tab === "feedback";
-    const el = fb ? fbRef.current : textRef.current;
-    const at = el?.selectionStart ?? (fb ? draft : body).length;
-    const tag = `[@${f.name}](assets/${encodeURI(f.name)}) `;
-    (fb ? setDraft : setBody)((b) => `${b.slice(0, at)}${tag}${b.slice(at)}`);
     setViewing(null);
+    if (tab !== "feedback") return scriptRef.current?.insertTags([{ name: f.name, img: false }]);
+    const at = fbRef.current?.selectionStart ?? draft.length;
+    const tag = `[@${f.name}](assets/${encodeURI(f.name)}) `;
+    setDraft((b) => `${b.slice(0, at)}${tag}${b.slice(at)}`);
   }
   // @-mention: start = index of "@", q = text typed after it, i = highlighted row.
   const [mention, setMention] = useState<{ target: Field; start: number; q: string; i: number; x: number; y: number } | null>(null);
@@ -192,10 +192,11 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
   }
 
   // The three text boxes that take @tags: script, feedback tab, feedback in the pop-up.
-  const fields = { body: [textRef, body, setBody], fb: [fbRef, draft, setDraft], pop: [popRef, popText, setPopText] } as const;
+  const fields = { fb: [fbRef, draft, setDraft], pop: [popRef, popText, setPopText] } as const;
 
   function pickMention(f: StoredFile) {
     if (!mention) return;
+    if (mention.target === "body") { scriptRef.current?.pickMention(mention, f.name); setMention(null); return; }
     const [ref, text, setText] = fields[mention.target];
     const el = ref.current;
     if (!el) return;
@@ -259,16 +260,12 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
 
   const onCancelClick = (e: React.MouseEvent<HTMLButtonElement>) => uploads.cancel(e.currentTarget.dataset.id!);
 
-  /** Paste/drop into the text: upload, then insert ![name](assets/name) at the cursor. */
-  async function insertFiles(list: File[]) {
-    const el = textRef.current;
-    const at = el?.selectionStart ?? body.length;
+  /** Paste/drop into the script: upload, then put a pill for each file where it was dropped. */
+  async function insertFiles(list: File[], at: number) {
     const named = list.map((f) => (f.name && f.name !== "image.png" ? f : new File([f], pasteName(f.type.split("/")[1] || "png"), { type: f.type })));
     const stored = await upload(named);
-    const md = stored
-      .map((s, i) => (s ? `${isImage(named[i].type, s) ? "!" : ""}[${s}](assets/${s})` : ""))
-      .filter(Boolean).join("\n");
-    if (md) setBody((b) => `${b.slice(0, at)}\n${md}\n${b.slice(at)}`);
+    const tags = stored.flatMap((s, i) => (s ? [{ name: s, img: isImage(named[i].type, s) }] : []));
+    if (tags.length) scriptRef.current?.insertTags(tags, at);
   }
 
   async function removeFile(f: StoredFile) {
@@ -416,7 +413,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
   };
 
   /** Arrow/Enter/Tab/Esc inside the @ dropdown. Returns true when the key was used. */
-  function mentionKey(e: React.KeyboardEvent<HTMLTextAreaElement>): boolean {
+  function mentionKey(e: { key: string; preventDefault(): void }): boolean {
     if (!mention || !matches.length) { if (e.key === "Escape" && mention) { setMention(null); return true; } return false; }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -674,29 +671,17 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
           <div className="flex items-center gap-1">
             <button type="button" onClick={() => setTab("write")} aria-pressed={tab === "write"} className="pg-btn pg-btn-sm">Write</button>
             <button type="button" onClick={() => setTab("feedback")} aria-pressed={tab === "feedback"} className="pg-btn pg-btn-sm">Feedback{thread.length > 0 && ` · ${thread.length}`}</button>
-            <span className="pg-meta ml-auto hidden sm:inline">Type @ to tag a file · Paste or drop files · Markdown</span>
+            <span className="pg-meta ml-auto hidden sm:inline">Type @ to tag a file · Paste or drop files</span>
             <span className="pg-meta ml-auto sm:hidden">Type @ to tag a file</span>
           </div>
           {tab === "feedback" ? feedbackView : (
             <div className="relative">
-            <textarea
-              ref={textRef}
-              value={body}
-              onChange={(e) => { setBody(e.target.value); detectMention(e.target); }}
-              onClick={(e) => detectMention(e.currentTarget)}
-              onBlur={closeMentionSoon}
-              onScroll={() => setMention(null)}
-              onKeyDown={mentionKey}
-              onPaste={(e) => {
-                const list = Array.from(e.clipboardData.files);
-                if (list.length) { e.preventDefault(); void insertFiles(list); }
-              }}
-              onDrop={(e) => {
-                const list = Array.from(e.dataTransfer.files);
-                if (list.length) { e.preventDefault(); void insertFiles(list); }
-              }}
-              className="pg-input min-h-[18rem] p-4 font-mono text-sm leading-relaxed md:min-h-[32rem] md:p-5"
-            />
+            <ScriptEditor initial={idea.body} handleRef={scriptRef}
+              onChange={setBody}
+              onOpen={(n) => openFile(n)}
+              onFiles={(l, at) => void insertFiles(l, at)}
+              onMention={(m) => setMention((cur) => (m ? { target: "body", ...m, i: cur?.target === "body" && cur.start === m.start ? cur.i : 0 } : cur?.target === "body" ? null : cur))}
+              onKey={mentionKey} />
             {mention?.target === "body" && mentionBox}
             </div>
           )}
