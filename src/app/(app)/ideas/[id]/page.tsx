@@ -21,5 +21,5 @@ export default async function IdeaPage({ params }: { params: Promise<{ id: strin
     const p = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
     return { id: r.id, body: r.body, created_at: r.created_at, author: p?.name ?? null, mine: r.author === user.profileId };
   });
-  return <IdeaEditor idea={{ ...idea, status: normStatus(idea.status) }} feedback={feedback} />;
+  return <IdeaEditor idea={{ ...idea, status: normStatus(idea.status) }} feedback={feedback} me={(user.name.trim()[0] ?? "H").toUpperCase()} />;
 }

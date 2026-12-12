@@ -1,4 +1,5 @@
 import "server-only";
+import { plainScript } from "@/lib/script-md";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod/v4";
@@ -54,7 +55,9 @@ async function recentExamples(excludePostId?: string) {
 
 export async function loadIdeaScript(ideaId: string) {
   const { data } = await createAdminClient().from("ideas").select("id, name, body").eq("id", ideaId).maybeSingle();
-  return data as { id: string; name: string; body: string } | null;
+  const idea = data as { id: string; name: string; body: string } | null;
+  // Team comments and highlight marks are notes for us, not script: keep them out of the AI's input.
+  return idea && { ...idea, body: plainScript(idea.body ?? "") };
 }
 
 export async function listIdeaVideos(ideaId: string) {

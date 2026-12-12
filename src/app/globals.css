@@ -156,3 +156,9 @@
 .script-ed mark[data-color="red"] { background: #f7b8ae !important; }
 .script-ed mark[data-color="blue"] { background: #bfd0f5 !important; }
 .script-ed strong { font-weight: 800; }
+.script-ed .cmt { background: #ffd9b0; }
+.cmt-by {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.35em; height: 1.35em; margin: 0 .3em 0 .2em;
+  background: var(--color-ink); color: var(--color-paper); font-family: var(--font-sans); font-size: .75em; font-weight: 800;
+  line-height: 1; vertical-align: .1em; user-select: none;
+}

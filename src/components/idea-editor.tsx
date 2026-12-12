@@ -132,7 +132,7 @@ function Lightbox({ files, urls, index, onIndex, onClose, onTag, videoRef, start
   );
 }
 
-export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[] }) {
+export function IdeaEditor({ idea, feedback, me = "H" }: { idea: Idea; feedback: Feedback[]; me?: string }) {
   const supabase = useRef(createClient()).current;
   const [name, setName] = useState(idea.name);
   const [status, setStatus] = useState<IdeaStatus>(idea.status);
@@ -676,7 +676,7 @@ export function IdeaEditor({ idea, feedback }: { idea: Idea; feedback: Feedback[
           </div>
           {tab === "feedback" ? feedbackView : (
             <div className="relative">
-            <ScriptEditor initial={idea.body} handleRef={scriptRef}
+            <ScriptEditor initial={idea.body} me={me} handleRef={scriptRef}
               onChange={setBody}
               onOpen={(n) => openFile(n)}
               onFiles={(l, at) => void insertFiles(l, at)}

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
-import { Node } from "@tiptap/core";
+import { Mark, Node } from "@tiptap/core";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
@@ -34,6 +34,41 @@ const Tag = Node.create({
   },
 });
 
+/** Comment text: light orange. Not inclusive, so normal typing next to a comment never joins it. */
+const Comment = Mark.create({
+  name: "comment",
+  inclusive: false,
+  addAttributes() {
+    return { by: { default: "H" } };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-comment]", getAttrs: (el) => ({ by: el.getAttribute("data-comment") ?? "H" }) }];
+  },
+  renderHTML({ mark }) {
+    return ["span", { "data-comment": mark.attrs.by, class: "cmt" }, 0];
+  },
+});
+
+/** The author's initial in a small square at the start of a comment. */
+const CommentBadge = Node.create({
+  name: "cbadge",
+  group: "inline",
+  inline: true,
+  atom: true,
+  addAttributes() {
+    return { by: { default: "H" } };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-cbadge]", getAttrs: (el) => ({ by: el.getAttribute("data-cbadge") ?? "H" }) }];
+  },
+  renderHTML({ node }) {
+    return ["span", { "data-cbadge": node.attrs.by, class: "cmt-by", title: node.attrs.by === "V" ? "Viktoria" : node.attrs.by === "H" ? "Hrmo" : node.attrs.by }, node.attrs.by];
+  },
+  renderText({ node }) {
+    return `[${node.attrs.by}] `;
+  },
+});
+
 export type MentionAt = { start: number; q: string; x: number; y: number };
 export type ScriptEditorHandle = {
   /** Insert tag pills at a position (default: the cursor). */
@@ -53,7 +88,10 @@ type Callbacks = {
 
 const SWATCH: Record<Hl, string> = { yellow: "#ffe45c", red: "#f7b8ae", blue: "#bfd0f5" };
 
-export function ScriptEditor({ initial, handleRef, ...cb }: Callbacks & { initial: string; handleRef: React.RefObject<ScriptEditorHandle | null> }) {
+export function ScriptEditor({ initial, me, handleRef, ...cb }: Callbacks & { initial: string; me: string; handleRef: React.RefObject<ScriptEditorHandle | null> }) {
+  // Comment mode: everything typed goes into a comment by `me` until the button is clicked again.
+  const [commenting, setCommenting] = useState(false);
+  const commentBy = useRef<string | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   // The editor is created once; it reaches the latest callbacks through this ref.
   const cbs = useRef(cb);
@@ -61,11 +99,21 @@ export function ScriptEditor({ initial, handleRef, ...cb }: Callbacks & { initia
 
   const editor = useEditor({
     immediatelyRender: false,
-    extensions: [Document, Paragraph, Text, Bold, HardBreak, UndoRedo, Highlight.configure({ multicolor: true }), Tag],
+    extensions: [Document, Paragraph, Text, Bold, HardBreak, UndoRedo, Highlight.configure({ multicolor: true }), Tag, Comment, CommentBadge],
     content: mdToDoc(initial),
     editorProps: {
       attributes: { class: "script-ed pg-input min-h-[18rem] p-4 font-mono text-base leading-relaxed whitespace-pre-wrap outline-none md:min-h-[32rem] md:p-5 md:text-sm" },
       handleKeyDown: (_view, e) => cbs.current.onKey(e),
+      // In comment mode, typed text gets the comment mark (plus whatever bold/highlight is active).
+      handleTextInput: (view, from, to, text) => {
+        const by = commentBy.current;
+        if (!by) return false;
+        const { state } = view;
+        const type = state.schema.marks.comment;
+        const marks = (state.storedMarks ?? state.doc.resolve(from).marks()).filter((m) => m.type !== type).concat(type.create({ by }));
+        view.dispatch(state.tr.replaceWith(from, to, state.schema.text(text, marks)).scrollIntoView());
+        return true;
+      },
       handleClickOn: (_view, _pos, node) => {
         if (node.type.name !== "tag") return false;
         cbs.current.onOpen(node.attrs.name);
@@ -127,6 +175,19 @@ export function ScriptEditor({ initial, handleRef, ...cb }: Callbacks & { initia
     return () => { handleRef.current = null; };
   }, [editor, handleRef]);
 
+  function toggleComment() {
+    if (!editor) return;
+    if (commenting) {
+      commentBy.current = null;
+      setCommenting(false);
+      editor.chain().focus().unsetMark("comment").run();
+      return;
+    }
+    commentBy.current = me;
+    setCommenting(true);
+    editor.chain().focus().insertContent({ type: "cbadge", attrs: { by: me } }).setMark("comment", { by: me }).run();
+  }
+
   const state = useEditorState({
     editor,
     selector: ({ editor: ed }) => ({
@@ -153,6 +214,12 @@ export function ScriptEditor({ initial, handleRef, ...cb }: Callbacks & { initia
           `Highlight ${c}`, state?.color === c, () => editor?.chain().focus().toggleHighlight({ color: c }).run(),
         )}</span>)}
         {btn("✕", "Clear formatting", false, () => editor?.chain().focus().unsetAllMarks().run(), "text-ink/60")}
+        <span className="mx-1 h-5 w-px bg-ink/20" />
+        <button type="button" aria-pressed={commenting} title={commenting ? "End comment and type normally" : "Start a comment"}
+          onMouseDown={(e) => { e.preventDefault(); toggleComment(); }}
+          className={`flex h-8 items-center gap-1.5 border-2 px-2 text-xs font-bold uppercase tracking-[.12em] ${commenting ? "border-ink bg-[#f5a35c]" : "border-ink/25 hover:border-ink"}`}>
+          <span className="cmt-by">{me}</span>{commenting ? "End comment" : "Comment"}
+        </button>
       </div>
       <EditorContent editor={editor} />
     </div>
