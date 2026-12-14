@@ -91,7 +91,7 @@ export async function schedulePostsFromIdeaAction(ideaId: string): Promise<{ err
   redirect(`/posts/${firstId}`);
 }
 
-export type Feedback = { id: string; body: string; created_at: string; author: string | null; mine: boolean };
+export type Feedback = { id: string; body: string; created_at: string; author: string | null; mine: boolean; done?: { file: string | null } | null };
 
 export async function addFeedbackAction(ideaId: string, body: string): Promise<{ error?: string; item?: Feedback }> {
   const user = await requireUser();

@@ -9,6 +9,7 @@ import { captionKeywords, PLATFORMS, type Platform } from "@/lib/rules";
 import { savePost } from "@/lib/posts";
 import { schedulePost, updateScheduled } from "@/lib/scheduling";
 import { postingMode } from "@/lib/uploadpost";
+import { registerEditingTools } from "@/lib/mcp-editing";
 
 type Actor = { profileId: string; email: string; name: string };
 
@@ -204,5 +205,6 @@ export function buildMcpServer(actor: Actor) {
     return data;
   }));
 
+  registerEditingTools(server, actor);
   return server;
 }

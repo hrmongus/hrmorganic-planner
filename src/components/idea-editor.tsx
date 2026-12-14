@@ -603,6 +603,9 @@ export function IdeaEditor({ idea, feedback, me = "H", people = [], assignee = n
             <div className="break-words text-sm leading-relaxed [&_a]:text-brand [&_a]:underline [&_img]:my-2 [&_img]:max-h-60 [&_img]:border-2 [&_img]:border-ink [&_li]:ml-5 [&_li]:list-disc [&_p]:my-1">
               <ReactMarkdown components={md}>{(file ? f.body.replace(leadTag(file), "") : f.body).replace(/\n/g, "  \n")}</ReactMarkdown>
             </div>
+            {f.done && (f.done.file && f.done.file !== file && versionOf(f.done.file)
+              ? <button type="button" onClick={() => openFile(f.done!.file!)} className="mt-1.5 text-[10px] font-bold uppercase tracking-[.14em] text-[#2f8f5b] hover:underline">✓ Done → {versionLabel(versionOf(f.done.file)!)}</button>
+              : f.done.file !== file && <p className="mt-1.5 text-[10px] font-bold uppercase tracking-[.14em] text-[#2f8f5b]">✓ Done</p>)}
           </article>
         ))}
           </section>
